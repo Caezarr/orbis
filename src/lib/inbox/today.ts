@@ -5,7 +5,7 @@ import { intervalMinutes } from "./schedule";
 import { draftsWithNewInfo, openQuestions } from "@/lib/brain/service";
 import type { MailboxMode } from "@/lib/integrations/mailbox";
 import { inboxMode, publicMessage, type InboxResult } from "./service";
-import { DECIDED_AT_SQL } from "./decided";
+import { DECIDED_AT_SQL, WRONG_RECIPIENT_DRAFT_SQL } from "./decided";
 import { effectiveMonthlyCap } from "./store";
 import { currentEntitlement } from "@/lib/billing/entitlements-store";
 
@@ -159,10 +159,15 @@ type TodayDigest = {
   counts: {
     draftsReady: number;
     questionsPending: number;
+    /** Held for a check with no draft in the mailbox (recipient check before drafting, creation unconfirmed…). */
     needsReview: number;
+    /** Drafts written into the mailbox but held back on the recipient check. */
+    recipientToCheck: number;
     skipped: number;
   };
   drafts: InboxResult[];
+  /** The most recent of those drafts (≤ 10): the owner must check « À » or delete them. */
+  recipientChecks: InboxResult[];
   settings: InboxSettingsView;
   /** ORBIS_INBOX_MODE: "test" = drafts are simulated, nothing written to the mailbox. */
   mode: MailboxMode;
@@ -190,12 +195,14 @@ export async function todayDigest(now = new Date()): Promise<TodayDigest> {
       drafts: string;
       questions: string;
       review: string;
+      recipient: string;
       skipped: string;
     }>(
       `SELECT
         count(*) FILTER (WHERE status='drafted' AND drafted_at>$3)::text AS drafts,
         count(*) FILTER (WHERE status='drafted' AND drafted_at>$3 AND jsonb_array_length(questions)>0)::text AS questions,
-        count(*) FILTER (WHERE status IN ('needs_review','uncertain') AND ${DECIDED_AT_SQL}>$3)::text AS review,
+        count(*) FILTER (WHERE status IN ('needs_review','uncertain') AND NOT ${WRONG_RECIPIENT_DRAFT_SQL} AND ${DECIDED_AT_SQL}>$3)::text AS review,
+        count(*) FILTER (WHERE ${WRONG_RECIPIENT_DRAFT_SQL} AND ${DECIDED_AT_SQL}>$3)::text AS recipient,
         count(*) FILTER (WHERE status='skipped' AND ${DECIDED_AT_SQL}>$3)::text AS skipped
        FROM inbox_messages m WHERE workspace_id=$1 AND tenant_id=$2`,
       [...ids, since],
@@ -209,15 +216,27 @@ export async function todayDigest(now = new Date()): Promise<TodayDigest> {
       [...ids, since],
     )
   ).rows;
+  // Drafts written into the mailbox but held back on the recipient check:
+  // listed apart, never as "ready" nor as "no draft prepared".
+  const recipientChecks = (
+    await ctx.db.query<DigestRow>(
+      `SELECT id,batch_id,provider,message_id,thread_id,status,classification,skip_reason,flags,subject_preview,draft_preview,
+       questions,citations,draft_state,draft_id,received_at,drafted_at,proposed_slots FROM inbox_messages m
+       WHERE workspace_id=$1 AND tenant_id=$2 AND ${WRONG_RECIPIENT_DRAFT_SQL} AND ${DECIDED_AT_SQL}>$3 ORDER BY drafted_at DESC LIMIT 10`,
+      [...ids, since],
+    )
+  ).rows;
   return {
     since: since.toISOString(),
     counts: {
       draftsReady: Number(counts?.drafts ?? 0),
       questionsPending: Number(counts?.questions ?? 0),
       needsReview: Number(counts?.review ?? 0),
+      recipientToCheck: Number(counts?.recipient ?? 0),
       skipped: Number(counts?.skipped ?? 0),
     },
     drafts: drafts.map(publicMessage),
+    recipientChecks: recipientChecks.map(publicMessage),
     settings: await inboxSettings(),
     mode: inboxMode(),
     questions: await openQuestions(ctx),

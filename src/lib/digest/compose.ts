@@ -12,8 +12,13 @@ export type DigestCounts = {
   draftsReady: number;
   /** Of draftsReady, drafts that still carry a highlighted question. */
   draftsWithQuestions: number;
-  /** Messages Orbi left for a human check in the window. */
+  /** Messages Orbi left for a human check in the window, with no draft in the mailbox. */
   needsReview: number;
+  /**
+   * Drafts written into the mailbox in the window but held back on the
+   * recipient check: they ARE in the Drafts folder, « À » to check before sending.
+   */
+  recipientToCheck: number;
   /** « Questions d’Orbi » open right now (asked once, answered once). */
   orbiQuestions: number;
   /** Follow-up drafts waiting for review right now. */
@@ -38,6 +43,7 @@ export function normalizeCounts(counts: DigestCounts): DigestCounts {
     draftsReady,
     draftsWithQuestions: Math.min(n(counts.draftsWithQuestions), draftsReady),
     needsReview: n(counts.needsReview),
+    recipientToCheck: n(counts.recipientToCheck),
     orbiQuestions: n(counts.orbiQuestions),
     followupsReady: n(counts.followupsReady),
     simulatedDrafts: n(counts.simulatedDrafts),
@@ -48,7 +54,7 @@ export function normalizeCounts(counts: DigestCounts): DigestCounts {
 export function isEmptyDigest(counts: DigestCounts) {
   const c = normalizeCounts(counts);
   return (
-    !c.draftsReady && !c.needsReview && !c.orbiQuestions && !c.followupsReady && !c.simulatedDrafts && !c.simulatedFollowups
+    !c.draftsReady && !c.needsReview && !c.recipientToCheck && !c.orbiQuestions && !c.followupsReady && !c.simulatedDrafts && !c.simulatedFollowups
   );
 }
 
@@ -83,6 +89,10 @@ function sections(c: DigestCounts) {
     );
   if (c.simulatedDrafts)
     recent.push(`${plural(c.simulatedDrafts, "brouillon d’essai", "brouillons d’essai")} ${testOnly(c.simulatedDrafts)}`);
+  if (c.recipientToCheck)
+    recent.push(
+      `${plural(c.recipientToCheck, "brouillon déposé", "brouillons déposés")} dans votre boîte avec un destinataire à vérifier : contrôlez le champ « À » avant d’envoyer, ou supprimez-${c.recipientToCheck > 1 ? "les" : "le"}`,
+    );
   if (c.needsReview) recent.push(`${plural(c.needsReview, "message à vérifier", "messages à vérifier")} : Orbi n’a pas préparé de brouillon`);
   const waiting: string[] = [];
   if (c.followupsReady) waiting.push(`${plural(c.followupsReady, "relance préparée", "relances préparées")} à relire`);

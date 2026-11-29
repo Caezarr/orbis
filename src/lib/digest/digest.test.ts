@@ -7,12 +7,12 @@ import { deliverDigest, digestDeliveryMode, digestIdempotencyKey, digestPolicyHa
 import { digestCounts, runDigestForSubscriber, runDigestPass, MAX_WINDOW_MS } from "./service";
 import { GET as cronGET } from "@/app/api/cron/digest/route";
 import { FOLLOWUP_READY_SQL } from "@/lib/followups/detect";
-import { DECIDED_AT_SQL } from "@/lib/inbox/decided";
+import { DECIDED_AT_SQL, WRONG_RECIPIENT_DRAFT_SQL } from "@/lib/inbox/decided";
 
 afterEach(() => vi.unstubAllEnvs());
 
-const zero: DigestCounts = { draftsReady: 0, draftsWithQuestions: 0, needsReview: 0, orbiQuestions: 0, followupsReady: 0, simulatedDrafts: 0, simulatedFollowups: 0 };
-const some: DigestCounts = { draftsReady: 3, draftsWithQuestions: 1, needsReview: 2, orbiQuestions: 1, followupsReady: 1, simulatedDrafts: 0, simulatedFollowups: 0 };
+const zero: DigestCounts = { draftsReady: 0, draftsWithQuestions: 0, needsReview: 0, recipientToCheck: 0, orbiQuestions: 0, followupsReady: 0, simulatedDrafts: 0, simulatedFollowups: 0 };
+const some: DigestCounts = { draftsReady: 3, draftsWithQuestions: 1, needsReview: 2, recipientToCheck: 0, orbiQuestions: 1, followupsReady: 1, simulatedDrafts: 0, simulatedFollowups: 0 };
 const identity = { tenantId: "t1", workspaceId: "w1", userId: "u1" };
 
 describe("digest content", () => {
@@ -42,6 +42,19 @@ describe("digest content", () => {
     const section = page.slice(page.indexOf('<section id="resume"'), page.indexOf("</section>", page.indexOf('<section id="resume"')));
     expect(section).toContain("<DigestToggle");
   });
+  it("says a draft held back on its recipient IS in the mailbox, never « pas de brouillon »", () => {
+    const one = composeDigest({ ...zero, recipientToCheck: 1 }, "https://app.orbis.test");
+    expect(one.text).toContain(
+      "1 brouillon déposé dans votre boîte avec un destinataire à vérifier : contrôlez le champ « À » avant d’envoyer, ou supprimez-le",
+    );
+    expect(one.text).not.toContain("n’a pas préparé de brouillon");
+    expect(one.text).not.toContain("brouillon prêt");
+    expect(one.subject).toBe("Orbi : votre résumé du jour");
+    const two = composeDigest({ ...some, recipientToCheck: 2 }, "https://app.orbis.test");
+    expect(two.text).toContain("2 brouillons déposés dans votre boîte avec un destinataire à vérifier : contrôlez le champ « À » avant d’envoyer, ou supprimez-les");
+    expect(two.text).toContain("2 messages à vérifier : Orbi n’a pas préparé de brouillon");
+    expect(isEmptyDigest({ ...zero, recipientToCheck: 1 })).toBe(false);
+  });
   it("omits zero lines and uses a generic subject without drafts", () => {
     const m = composeDigest({ ...zero, orbiQuestions: 2 }, "https://app.orbis.test");
     expect(m.subject).toBe("Orbi : votre résumé du jour");
@@ -56,6 +69,7 @@ describe("digest content", () => {
       draftsReady: 0,
       draftsWithQuestions: 0,
       needsReview: 0,
+      recipientToCheck: 0,
       orbiQuestions: 9_999,
       followupsReady: 1,
       simulatedDrafts: 0,
@@ -154,7 +168,7 @@ describe("digest counts", () => {
       }),
     } as unknown as PoolClient;
     const counts = await digestCounts(db, identity, new Date("2026-10-01T06:00:00Z"), new Date("2026-10-02T06:00:00Z"));
-    expect(counts).toEqual({ draftsReady: 2, draftsWithQuestions: 1, needsReview: 0, orbiQuestions: 0, followupsReady: 1, simulatedDrafts: 3, simulatedFollowups: 4 });
+    expect(counts).toEqual({ draftsReady: 2, draftsWithQuestions: 1, needsReview: 0, recipientToCheck: 0, orbiQuestions: 0, followupsReady: 1, simulatedDrafts: 3, simulatedFollowups: 4 });
     const inbox = sqls.find((q) => q.includes("FROM inbox_messages"))!;
     expect(inbox).toMatch(/status='drafted' AND draft_state<>'simulated'[^\n]*AS drafts/);
     expect(inbox).toMatch(/status='drafted' AND draft_state<>'simulated'[^\n]*AS questions/);
@@ -178,6 +192,27 @@ describe("digest counts", () => {
     expect(inbox).not.toMatch(/WHERE workspace_id=\$1 AND tenant_id=\$2 AND updated_at/);
     expect(DECIDED_AT_SQL).toContain("b.completed_at");
     expect(DECIDED_AT_SQL).toContain("b.id=m.batch_id AND b.workspace_id=m.workspace_id AND b.tenant_id=m.tenant_id");
+  });
+  it("counts drafts held back on the recipient check apart from messages with no draft", async () => {
+    const sqls: string[] = [];
+    const db = {
+      query: vi.fn(async (sql: string) => {
+        sqls.push(sql);
+        if (sql.includes("FROM inbox_messages")) return { rows: [{ drafts: "0", questions: "0", simulated: "0", review: "1", recipient: "2" }] };
+        return { rows: [{ n: "0", simulated: "0" }] };
+      }),
+    } as unknown as PoolClient;
+    const counts = await digestCounts(db, identity, new Date("2026-10-01T06:00:00Z"), new Date("2026-10-02T06:00:00Z"));
+    expect(counts.needsReview).toBe(1);
+    expect(counts.recipientToCheck).toBe(2);
+    const inbox = sqls.find((q) => q.includes("FROM inbox_messages"))!;
+    const line = (name: string) => inbox.split("\n").find((l) => l.includes(`AS ${name}`))!;
+    expect(line("review")).toContain(`NOT ${WRONG_RECIPIENT_DRAFT_SQL}`);
+    expect(line("recipient")).toContain(WRONG_RECIPIENT_DRAFT_SQL);
+    expect(line("recipient")).toContain(`${DECIDED_AT_SQL}>$3 AND ${DECIDED_AT_SQL}<=$4`);
+    // In the mailbox only: a simulated (test-mode) draft was never written.
+    expect(WRONG_RECIPIENT_DRAFT_SQL).toContain("m.draft_state='created'");
+    expect(WRONG_RECIPIENT_DRAFT_SQL).toContain("m.flags ? 'recipient_mismatch'");
   });
   it("counts a follow-up only when a draft was written (not one held at the recipient check)", async () => {
     const sqls: string[] = [];
