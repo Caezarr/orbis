@@ -20,7 +20,7 @@
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.50",
-    "@ai-sdk/openai": "^4.0.62",
+    "@ai-sdk/openai": "^4.0.125",
     "@composio/core": "^0.18.1",
     "@paper-design/shaders": "0.0.82",
     "@react-three/fiber": "^9.8.2",
@@ -28,7 +28,7 @@
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.116.0",
     "@vercel/speed-insights": "^2.1.0",
-    "ai": "^7.0.177",
+    "ai": "^7.0.183",
     "camera-controls": "^3.1.2",
     "cheerio": "^1.2.0",
     "clsx": "^2.1.1",
@@ -49,7 +49,7 @@
   "devDependencies": {
     "@playwright/test": "1.56.1",
     "@tailwindcss/postcss": "^4",
-    "@types/node": "^22.20.1",
+    "@types/node": "^26.6.11",
     "@types/pg": "^8.23.1",
     "@types/react": "^19",
     "@types/react-dom": "^19",
