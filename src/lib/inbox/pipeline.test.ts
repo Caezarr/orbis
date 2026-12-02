@@ -83,8 +83,30 @@ function memoryStore(budgetCents = 1000) {
             attempts: row.attempts,
           };
         },
+        async peek() {
+          if (row.draftState === "none") return { state: "none" };
+          if (row.draftState === "done")
+            return { state: "done", receipt: row.receipt! };
+          return {
+            state: "uncertain",
+            claimedAt: row.claimedAt!,
+            attempts: row.attempts,
+            payloadHash: "first-attempt-hash",
+          };
+        },
         async retry() {
-          return false;
+          // Same rule as the PostgreSQL ledger: < 3 attempts, 10 min after the claim.
+          if (
+            row.attempts >= 3 ||
+            Date.now() - row.claimedAt!.getTime() < 10 * 60_000
+          )
+            return false;
+          Object.assign(row, {
+            draftState: "claimed",
+            claimedAt: new Date(),
+            attempts: row.attempts + 1,
+          });
+          return true;
         },
         async record(_key, receipt) {
           Object.assign(row, { draftState: "done", receipt });
@@ -375,6 +397,84 @@ describe("inbox batch pipeline", () => {
       reconciled: true,
     });
     expect(drafts()).toHaveLength(1); // only the original (timed-out) attempt
+  });
+  describe("an unconfirmed draft attempt is settled before any model call", () => {
+    function timeOutFirstDraft() {
+      const base = sdk.execute.getMockImplementation()!;
+      sdk.execute.mockImplementation(async (slug: string, body: never) =>
+        slug === "GMAIL_CREATE_EMAIL_DRAFT"
+          ? Promise.reject(new Error("timeout"))
+          : base(slug, body),
+      );
+      return base;
+    }
+    function listDrafts(base: (slug: string, body: never) => unknown, ids: string[]) {
+      sdk.execute.mockImplementation(async (slug: string, body: never) =>
+        slug === "GMAIL_LIST_DRAFTS"
+          ? {
+              successful: true,
+              data: {
+                drafts: ids.map((id) => ({
+                  id,
+                  message: { threadId: "thread-m1", internalDate: String(Date.now()) },
+                })),
+              },
+            }
+          : base(slug, body),
+      );
+    }
+    it("ambiguous thread: no new body is paid for, batch after batch", async () => {
+      const { store, rows, spent } = memoryStore();
+      const base = timeOutFirstDraft();
+      const first = model();
+      await run(first, store);
+      expect(first.draft).toHaveBeenCalledTimes(1);
+      const afterFirst = spent();
+      listDrafts(base, ["draft-a", "draft-b"]); // cannot tell which one is Orbi's
+      const later = model();
+      for (let i = 0; i < 3; i++) expect((await run(later, store)).uncertain).toBe(1);
+      expect(later.draft).not.toHaveBeenCalled();
+      expect(spent()).toBe(afterFirst);
+      expect(rows.get("m1")?.status).toBe("uncertain");
+      expect(drafts()).toHaveLength(1); // only the timed-out attempt
+    });
+    it("nothing found yet, too early to retry: waits without a model call", async () => {
+      const { store, spent } = memoryStore();
+      const base = timeOutFirstDraft();
+      await run(model(), store);
+      const afterFirst = spent();
+      listDrafts(base, []);
+      const later = model();
+      expect((await run(later, store)).uncertain).toBe(1);
+      expect(later.draft).not.toHaveBeenCalled();
+      expect(spent()).toBe(afterFirst);
+    });
+    it("adopted draft keeps the preview of the attempt that wrote it", async () => {
+      const { store, rows } = memoryStore();
+      const base = timeOutFirstDraft();
+      await run(model("Bonjour, version A. [[À CONFIRMER : date]]"), store);
+      listDrafts(base, ["draft-x"]);
+      const later = model("Bonjour, version B. [[À CONFIRMER : date]]");
+      const stats = await run(later, store);
+      expect(later.draft).not.toHaveBeenCalled();
+      expect(stats.drafted).toBe(1);
+      expect(rows.get("m1")).toMatchObject({ status: "drafted" });
+      expect(rows.get("m1")?.draftPreview).toContain("version A");
+      expect(rows.get("m1")?.receipt).toMatchObject({ draftId: "draft-x", reconciled: true });
+    });
+    it("nothing found after the retry delay: one new attempt, then a draft", async () => {
+      const { store, rows } = memoryStore();
+      const base = timeOutFirstDraft();
+      await run(model(), store);
+      rows.get("m1")!.claimedAt = new Date(Date.now() - 11 * 60_000);
+      listDrafts(base, []);
+      const later = model("Bonjour, nouvel essai. [[À CONFIRMER : date]]");
+      const stats = await run(later, store);
+      expect(later.draft).toHaveBeenCalledTimes(1);
+      expect(stats.drafted).toBe(1);
+      expect(rows.get("m1")?.draftPreview).toContain("nouvel essai");
+      expect(drafts()).toHaveLength(2);
+    });
   });
 });
 
