@@ -164,6 +164,47 @@ export function postgresInboxStore(
         };
       });
     },
+    async peek(key) {
+      return scoped(async (db) => {
+        const row = (
+          await db.query<{
+            draft_state: string;
+            draft_id: string | null;
+            thread_id: string;
+            draft_payload_hash: string | null;
+            draft_policy_hash: string | null;
+            draft_reconciled: boolean;
+            draft_claimed_at: Date | null;
+            draft_attempts: number;
+          }>(
+            "SELECT draft_state,draft_id,thread_id,draft_payload_hash,draft_policy_hash,draft_reconciled,draft_claimed_at,draft_attempts FROM inbox_messages WHERE id=$1 AND workspace_id=$2 AND tenant_id=$3 AND draft_idempotency_key=$4",
+            [rowId, ...ids, key],
+          )
+        ).rows[0];
+        if (!row || row.draft_state === "none") return { state: "none" as const };
+        if (
+          (row.draft_state === "created" || row.draft_state === "simulated") &&
+          row.draft_id
+        )
+          return {
+            state: "done" as const,
+            receipt: {
+              draftId: row.draft_id,
+              threadId: row.thread_id,
+              payloadHash: row.draft_payload_hash ?? "",
+              policyHash: row.draft_policy_hash ?? "",
+              simulated: row.draft_state === "simulated",
+              reconciled: row.draft_reconciled,
+            } satisfies DraftReceipt,
+          };
+        return {
+          state: "uncertain" as const,
+          claimedAt: row.draft_claimed_at ?? new Date(0),
+          attempts: row.draft_attempts,
+          payloadHash: row.draft_payload_hash ?? "",
+        };
+      });
+    },
     async retry(key) {
       return scoped(async (db) => {
         const result = await db.query(
@@ -229,8 +270,11 @@ export function postgresInboxStore(
             id: string;
             status: MessageStatus;
             classification: Classification | null;
+            flags: string[] | null;
+            draft_preview: string | null;
+            questions: string[] | null;
           }>(
-            "SELECT id,status,classification FROM inbox_messages WHERE workspace_id=$1 AND tenant_id=$2 AND connected_account_id=$3 AND message_id=$4 AND mission_version=$5",
+            "SELECT id,status,classification,flags,draft_preview,questions FROM inbox_messages WHERE workspace_id=$1 AND tenant_id=$2 AND connected_account_id=$3 AND message_id=$4 AND mission_version=$5",
             [
               ...ids,
               batch.connectedAccountId,
@@ -244,6 +288,9 @@ export function postgresInboxStore(
           rowId: row.id,
           status: row.status,
           classification: row.classification,
+          flags: row.flags ?? [],
+          draftPreview: row.draft_preview,
+          questions: row.questions ?? [],
         };
       });
     },

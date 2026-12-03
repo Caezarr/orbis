@@ -330,7 +330,7 @@ describe("company brain hooks", () => {
               ]
             : [],
         };
-      if (sql.startsWith("SELECT id,status,classification FROM inbox_messages"))
+      if (sql.startsWith("SELECT id,status,classification,flags,draft_preview,questions FROM inbox_messages"))
         return { rows: [{ id: "row-1", status: "seen", classification: null }] };
       if (sql.startsWith("SELECT id,canonical_key,status FROM brain_questions"))
         return { rows: [] };
