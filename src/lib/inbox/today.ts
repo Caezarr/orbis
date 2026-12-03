@@ -5,7 +5,9 @@ import { intervalMinutes } from "./schedule";
 import { draftsWithNewInfo, openQuestions } from "@/lib/brain/service";
 import type { MailboxMode } from "@/lib/integrations/mailbox";
 import { inboxMode, publicMessage, type InboxResult } from "./service";
+import { DECIDED_AT_SQL, WRONG_RECIPIENT_DRAFT_SQL } from "./decided";
 import { effectiveMonthlyCap } from "./store";
+import { currentEntitlement } from "@/lib/billing/entitlements-store";
 
 /**
  * "Today" decisions and the continuous-drafting toggle for the session
@@ -41,6 +43,13 @@ type InboxSettingsView = {
   intervalMinutes: number;
   nextRunAt?: string;
   lastCheckedAt?: string;
+  /**
+   * Continuous drafting is on but the plan blocks it (trial over, quota
+   * reached, payment pending, canceled): the dispatcher keeps moving the
+   * schedule without queuing a batch, so no new mail is read. Same gate as
+   * `enqueueDueIncremental`'s `allow`.
+   */
+  paused: boolean;
   monthlyCapCents: number | null;
   spentCents: number;
 };
@@ -80,6 +89,9 @@ export async function inboxSettings(): Promise<InboxSettingsView> {
       ids,
     )
   ).rows[0];
+  const paused =
+    !!row?.continuous_enabled &&
+    !(await currentEntitlement(ctx.db, { workspaceId: ctx.workspaceId, tenantId: ctx.tenantId })).canProcess;
   return {
     continuousEnabled: !!row?.continuous_enabled,
     eligible: !!account,
@@ -89,6 +101,7 @@ export async function inboxSettings(): Promise<InboxSettingsView> {
       ? row.next_run_at?.toISOString()
       : undefined,
     lastCheckedAt: last?.completed_at?.toISOString(),
+    paused,
     monthlyCapCents: effectiveMonthlyCap(row?.monthly_cap_cents),
     spentCents: Number(spent?.cents ?? 0),
   };
@@ -146,10 +159,15 @@ type TodayDigest = {
   counts: {
     draftsReady: number;
     questionsPending: number;
+    /** Held for a check with no draft in the mailbox (recipient check before drafting, creation unconfirmed…). */
     needsReview: number;
+    /** Drafts written into the mailbox but held back on the recipient check. */
+    recipientToCheck: number;
     skipped: number;
   };
   drafts: InboxResult[];
+  /** The most recent of those drafts (≤ 10): the owner must check « À » or delete them. */
+  recipientChecks: InboxResult[];
   settings: InboxSettingsView;
   /** ORBIS_INBOX_MODE: "test" = drafts are simulated, nothing written to the mailbox. */
   mode: MailboxMode;
@@ -177,14 +195,16 @@ export async function todayDigest(now = new Date()): Promise<TodayDigest> {
       drafts: string;
       questions: string;
       review: string;
+      recipient: string;
       skipped: string;
     }>(
       `SELECT
         count(*) FILTER (WHERE status='drafted' AND drafted_at>$3)::text AS drafts,
         count(*) FILTER (WHERE status='drafted' AND drafted_at>$3 AND jsonb_array_length(questions)>0)::text AS questions,
-        count(*) FILTER (WHERE status IN ('needs_review','uncertain') AND updated_at>$3)::text AS review,
-        count(*) FILTER (WHERE status='skipped' AND updated_at>$3)::text AS skipped
-       FROM inbox_messages WHERE workspace_id=$1 AND tenant_id=$2 AND updated_at>$3`,
+        count(*) FILTER (WHERE status IN ('needs_review','uncertain') AND NOT ${WRONG_RECIPIENT_DRAFT_SQL} AND ${DECIDED_AT_SQL}>$3)::text AS review,
+        count(*) FILTER (WHERE ${WRONG_RECIPIENT_DRAFT_SQL} AND ${DECIDED_AT_SQL}>$3)::text AS recipient,
+        count(*) FILTER (WHERE status='skipped' AND ${DECIDED_AT_SQL}>$3)::text AS skipped
+       FROM inbox_messages m WHERE workspace_id=$1 AND tenant_id=$2`,
       [...ids, since],
     )
   ).rows[0];
@@ -196,15 +216,27 @@ export async function todayDigest(now = new Date()): Promise<TodayDigest> {
       [...ids, since],
     )
   ).rows;
+  // Drafts written into the mailbox but held back on the recipient check:
+  // listed apart, never as "ready" nor as "no draft prepared".
+  const recipientChecks = (
+    await ctx.db.query<DigestRow>(
+      `SELECT id,batch_id,provider,message_id,thread_id,status,classification,skip_reason,flags,subject_preview,draft_preview,
+       questions,citations,draft_state,draft_id,received_at,drafted_at,proposed_slots FROM inbox_messages m
+       WHERE workspace_id=$1 AND tenant_id=$2 AND ${WRONG_RECIPIENT_DRAFT_SQL} AND ${DECIDED_AT_SQL}>$3 ORDER BY drafted_at DESC LIMIT 10`,
+      [...ids, since],
+    )
+  ).rows;
   return {
     since: since.toISOString(),
     counts: {
       draftsReady: Number(counts?.drafts ?? 0),
       questionsPending: Number(counts?.questions ?? 0),
       needsReview: Number(counts?.review ?? 0),
+      recipientToCheck: Number(counts?.recipient ?? 0),
       skipped: Number(counts?.skipped ?? 0),
     },
     drafts: drafts.map(publicMessage),
+    recipientChecks: recipientChecks.map(publicMessage),
     settings: await inboxSettings(),
     mode: inboxMode(),
     questions: await openQuestions(ctx),

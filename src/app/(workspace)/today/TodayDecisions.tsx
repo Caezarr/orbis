@@ -17,6 +17,7 @@ import {
 } from "@/components/followups/WeekCard";
 import type { RequestsData } from "@/components/followups/RequestsView";
 import { EmptyState } from "@/components/shell/EmptyState";
+import { continuousCadence } from "@/lib/inbox/cadence";
 import { DECISIONS_EVENT } from "@/components/shell/AppShell";
 import {
   CLASSIFICATION_LABELS,
@@ -39,9 +40,12 @@ type Digest = {
     draftsReady: number;
     questionsPending: number;
     needsReview: number;
+    /** Drafts in the mailbox held back on the recipient check (absent from older APIs). */
+    recipientToCheck?: number;
     skipped: number;
   };
   drafts: InboxMessageView[];
+  recipientChecks?: InboxMessageView[];
   settings: ContinuousSettings;
   mode?: "test" | "scoped_autonomy";
   questions?: { count: number; questions: QuestionView[] };
@@ -137,7 +141,11 @@ export function TodayDecisions() {
     if (!digest) return;
     window.dispatchEvent(
       new CustomEvent(DECISIONS_EVENT, {
-        detail: digest.counts.draftsReady + questionCount + followupCount,
+        detail:
+          digest.counts.draftsReady +
+          (digest.counts.recipientToCheck ?? 0) +
+          questionCount +
+          followupCount,
       }),
     );
   }, [digest, questionCount, followupCount]);
@@ -242,10 +250,15 @@ export function TodayDecisions() {
     );
 
   const { counts, settings } = digest;
+  const cadence = continuousCadence(settings);
   const mailbox = mailboxName(settings.provider);
-  const waiting = counts.draftsReady + questionCount + followupCount;
+  const recipientChecks = digest.recipientChecks ?? [];
+  const recipientToCheck = counts.recipientToCheck ?? 0;
+  const waiting =
+    counts.draftsReady + recipientToCheck + questionCount + followupCount;
   const state = todayState({
-    drafts: counts.draftsReady,
+    // A draft held back on its recipient is still in the Drafts folder: a decision.
+    drafts: counts.draftsReady + recipientToCheck,
     questions: questionCount,
     followups: followupCount,
     settings,
@@ -327,9 +340,12 @@ export function TodayDecisions() {
       {state === "quiet" && (
         <EmptyState title="Tout est à jour" mood="done">
           <p>
-            Aucun brouillon à relire ni question en attente. Orbi vérifie{" "}
-            {mailbox} toutes les {settings.intervalMinutes} minutes et vous
-            présentera ici la prochaine demande.
+            Aucun brouillon à relire ni question en attente.{" "}
+            {settings.paused
+              ? `Les brouillons en continu sont en pause (voir l’encadré ci-dessus) : Orbi ne lit pas les nouveaux mails de ${mailbox} en attendant.`
+              : cadence.late
+              ? `La vérification de ${mailbox} a pris du retard${cadence.lastChecked ? ` (dernière ${cadence.lastChecked})` : ""} : la prochaine demande apparaîtra ici dès la prochaine vérification.`
+              : `Orbi vérifie ${mailbox} toutes les ${settings.intervalMinutes} minutes et vous présentera ici la prochaine demande.`}
           </p>
         </EmptyState>
       )}
@@ -362,6 +378,51 @@ export function TodayDecisions() {
             <p className={s.fine}>
               Les {drafts.length} plus récents sont affichés. Les autres vous
               attendent dans le dossier Brouillons de {mailbox}.
+            </p>
+          )}
+        </section>
+      )}
+
+      {recipientToCheck > 0 && (
+        <section className={s.section} aria-labelledby="recipient-title">
+          <div className={s.sectionHead}>
+            <h2 id="recipient-title">
+              Destinataire à vérifier{" "}
+              <span className={s.count}>{recipientToCheck}</span>
+            </h2>
+          </div>
+          <p className={s.fine}>
+            Orbi a déposé {recipientToCheck > 1 ? "ces brouillons" : "ce brouillon"}{" "}
+            dans {mailbox}, mais le destinataire choisi par la messagerie n’est
+            pas l’expéditeur du message, ou n’a pas pu être confirmé. Contrôlez
+            le champ « À » avant d’envoyer, ou supprimez le brouillon.
+          </p>
+          <ul className={s.followups}>
+            {recipientChecks.map((m) => (
+              <li key={m.id}>
+                <div>
+                  <strong>{m.subjectPreview ?? "Sans objet"}</strong>
+                </div>
+                {m.draftPreview && (
+                  <p className={s.excerpt}>{m.draftPreview.slice(0, 180)}</p>
+                )}
+                {m.draft?.openUrl && (
+                  <a
+                    className={s.ghost}
+                    href={m.draft.openUrl}
+                    target="_blank"
+                    rel="noreferrer noopener"
+                  >
+                    Ouvrir dans {mailbox}
+                  </a>
+                )}
+              </li>
+            ))}
+          </ul>
+          {recipientToCheck > recipientChecks.length && (
+            <p className={s.fine}>
+              Les {recipientChecks.length} plus récents sont affichés. Les
+              autres sont aussi dans le dossier Brouillons de {mailbox}.
             </p>
           )}
         </section>
@@ -449,7 +510,7 @@ export function TodayDecisions() {
             </p>
           )}
           <div className={s.footer}>
-            {counts.draftsReady + counts.needsReview > 0 && (
+            {counts.draftsReady + counts.needsReview + recipientToCheck > 0 && (
               <button
                 type="button"
                 className={s.secondary}

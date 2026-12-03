@@ -15,7 +15,7 @@ Status: built on branch `feat/followups-pipeline-report` (stacked on `feat/v1-in
 - **When.** After an **incremental** (continuous) inbox batch that finished cleanly, still under that batch's lease, Orbi reads due request threads. It reads at most `ORBIS_FOLLOWUP_MAX_THREADS` (10) threads per batch, inside the scheduler time budget. Each thread read is one existing `read_thread` mailbox call. No new tool slug was added. **Follow-ups therefore need continuous drafting to be on** (opt-in, Phase 2). A workspace without it still gets its pipeline lines, but nobody re-reads its threads.
 - **Who is the customer.** The pipeline contact is the original sender of the first request message in the thread. Only messages from that address count as customer replies; drafts, cc'd colleagues and suppliers are ignored.
 - **Waiting.** The owner wrote last (owner's latest sent message > customer's latest message).
-- **Delay.** The default is 5 business days, configurable per workspace from 1 to 30. A business day is Monday to Friday in Europe/Paris, excluding the 11 metropolitan French public holidays (Easter-based ones computed). The follow-up is due at 00:00 Paris on the Nth business day after the Paris date of the owner's message. Example: a message sent Friday with N=5 is due the next Friday.
+- **Delay.** The default is 5 business days, configurable per workspace from 1 to 30. A business day is Monday to Friday in the workspace timezone (`inbox_features.timezone`, Settings → « Fuseau horaire »), excluding the public holidays of that country: `Europe/Paris` (default) → the 11 metropolitan French public holidays, `Europe/Brussels` → the 10 Belgian legal holidays (Easter-based ones computed). It is the same calendar as meeting slots ([inbox-calendar-labels.md](inbox-calendar-labels.md)). The follow-up is due at local midnight on the Nth business day after the local date of the owner's message (Paris and Brussels share offsets and DST rules). Example: a message sent Friday with N=5 is due the next Friday.
 - **Is it a quote/offer/answer?** Code decides first, on the owner's own text with quoted history removed:
   - an amount or the words devis / offre / proposition / tarif → `quote`;
   - a question mark → `question`;
@@ -98,9 +98,9 @@ FORCE RLS with the same membership policy as 007–010 on all four tables. The r
 
 | Endpoint | Role | Contract |
 |---|---|---|
-| `GET /api/v1/requests?status&kind&q&followup=ready` | member | Lines (≤200), counts per status, settings, mode, `canEdit`, `canAdmin` |
+| `GET /api/v1/requests?status&kind&q&followup=ready` | member | Lines (the 200 most recent matching; `truncated: true` + `limit` when more match, and the screen says so), counts per status, settings, mode, `canEdit`, `canAdmin` |
 | `PATCH /api/v1/requests/:id` | owner/admin/operator (`erase_contact`: owner/admin) | strict `{action}` as listed above |
-| `GET /api/v1/requests/export` | owner/admin | CSV |
+| `GET /api/v1/requests/export` | owner/admin | CSV of **every** request of the workspace (not capped at the screen's 200; bounded by the 24-month retention) |
 | `GET/PUT /api/v1/requests/settings` | member / owner/admin | strict `{followupsEnabled, businessDays, maxStages, replyBaselineMinutes}` |
 | `GET /api/v1/report?week=YYYY-MM-DD` | member | Week report + previous week (digest data) |
 | `GET /api/v1/report/today` | member | Today card |
@@ -116,7 +116,7 @@ FORCE RLS with the same membership policy as 007–010 on all four tables. The r
 - Follow-ups depend on continuous drafting (incremental batches). Should there be a follow-up-only poll for workspaces that keep continuous drafting off?
 - A thread is read in one provider call per check. Gmail threads with many messages are bounded by the provider page.
 - The owner-message classification is pattern-based first. A quote sent only as an attachment, with neutral text and no amount, goes to the model. The model is unmeasured on real mail.
-- Business days use metropolitan French holidays only: no Alsace-Moselle extras, no regional calendars.
+- Business days use the national holidays of the workspace country only (France or Belgium): no Alsace-Moselle extras, no Belgian regional/community days, no bridges or annual closures.
 - The response time counts the owner's first message after the request, whatever its content. It is not measured for requests whose threads were never re-read (continuous drafting off).
 - « Effacer le contact » cannot remove drafts already in the mailbox or the provider's own copies. A new message from the same contact in that thread is read again like any message and gets fresh 30-day previews; the request's contact fields stay erased.
 - No email digest yet: the JSON exists, sending needs the action broker (outside this scope).
