@@ -74,13 +74,13 @@ Self-serve workspaces are processed without per-workspace configuration.
 
 **Trigger.** `GET` or `POST /api/cron/inbox` with `Authorization: Bearer $CRON_SECRET` (constant-time comparison of SHA-256 digests; secret unset or shorter than 32 characters → 503; wrong → 401; no session, no tenant input; response = counts only). One bounded pass per call: `maxDuration = 60`, pass budget `ORBIS_SCHEDULER_BUDGET_MS` (50 s), no new batch or message starts with less than `ORBIS_SCHEDULER_RESERVE_MS` (15 s) left. A message already in flight may still take up to the model timeout; if the function is killed, the lease expires and the batch is retried (idempotent). The CLI `ORBIS_WORKER_JOB=dispatch` runs the same pass.
 
-**Schedule.** The repo has no `vercel.json`; nothing is added so deploys are unchanged. To schedule on Vercel, add:
+**Schedule.** Vercel cron in `vercel.json` (project on Vercel Pro since 04/12/2026):
 
 ```json
-{ "crons": [{ "path": "/api/cron/inbox", "schedule": "*/5 * * * *" }] }
+{ "path": "/api/cron/inbox", "schedule": "*/5 * * * *" }
 ```
 
-and set `CRON_SECRET` in the project env (Vercel sends it as the bearer token). Every 5 minutes keeps a 15-minute poll interval accurate to ±5 min. Vercel Hobby only allows daily crons; on Hobby use an external scheduler calling the route with the bearer header, or the CLI from a supervisor.
+Vercel sends `CRON_SECRET` from the project env as the bearer token. Every 5 minutes keeps a 15-minute poll interval accurate to ±5 min. Vercel Hobby only allows daily crons: on Hobby this entry fails the deploy, so it needs Pro. The GitHub Actions workflow `inbox-scheduler.yml` is kept as a manual fallback (`workflow_dispatch` only); its `*/5` schedule fired every 3–9 h on 15–24/11.
 
 **Privilege model (migration 008).**
 
