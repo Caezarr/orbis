@@ -410,7 +410,10 @@ export async function processMailboxBatch(params: {
           .track({ rowId: row.rowId, message, classification })
           .catch(() => {});
       }
-      if (stats.drafted >= batch.maxDrafts) {
+      // Counts every draft written into the mailbox this run, including those
+      // held on an unconfirmed recipient (needs_review): each is one more
+      // draft in the client's mailbox.
+      if ((stats.draftsCreated ?? 0) >= batch.maxDrafts) {
         // Stays non-terminal: a later batch with remaining quota drafts it.
         await store.update(row.rowId, {
           flags: [...flags, "awaiting_draft_quota"],

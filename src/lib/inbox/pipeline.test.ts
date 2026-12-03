@@ -854,6 +854,40 @@ describe("owner's own messages (Outlook inbox copies carry no fromOwner)", () =>
     expect(stub.mailbox.listSent).toHaveBeenCalledTimes(1);
     expect(m.draft.mock.calls[0][0].toneSamples).toEqual(["Cordialement, Paul"]);
   });
+  it("drafts held on an unconfirmed recipient count toward the per-run cap", async () => {
+    const stub = stubMailbox({
+      inbound: [
+        outlook("c1", "client@example.com"),
+        outlook("c2", "autre@example.com"),
+        outlook("c3", "troisieme@example.com"),
+      ],
+    });
+    // Graph echoes an extra recipient: every draft is held "à vérifier".
+    stub.createReplyDraft.mockImplementation(async (input) => ({
+      draftId: "d1",
+      threadId: input.threadId,
+      payloadHash: "h",
+      policyHash: "p",
+      simulated: false,
+      reconciled: false,
+      recipients: [input.recipient, "cc@example.com"],
+      created: true,
+    }));
+    const { store, rows } = memoryStore();
+    const stats = await processMailboxBatch({
+      batch: { ...batch, provider: "outlook", maxDrafts: 2 },
+      mailbox: stub.mailbox,
+      model: model(),
+      store,
+      context,
+      costs: { classifyCents: 1, draftCents: 5 },
+    });
+    expect(stub.createReplyDraft).toHaveBeenCalledTimes(2);
+    expect(stats).toMatchObject({ drafted: 0, needsReview: 2, draftsCreated: 2 });
+    expect(
+      [...rows.values()].filter((r) => r.flags?.includes("awaiting_draft_quota")),
+    ).toHaveLength(1);
+  });
   it("a sent-mail read failure never blocks a client's draft", async () => {
     const stub = stubMailbox({ inbound: [outlook("c1", "client@example.com")] });
     stub.mailbox.listSent.mockRejectedValue(new Error("graph 503"));
