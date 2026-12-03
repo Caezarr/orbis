@@ -88,7 +88,7 @@ beforeEach(() => {
     if (sql.startsWith("SELECT * FROM inbox_batches")) return { rows: [claimed] };
     if (sql.includes("attempts=attempts+1")) return { rows: [claimed] };
     if (sql.startsWith("SELECT calendar_enabled")) return { rows: features ? [features] : [] };
-    if (sql.includes("SELECT id,status,classification FROM inbox_messages"))
+    if (sql.includes("SELECT id,status,classification,flags,draft_preview,questions FROM inbox_messages"))
       return { rows: [{ id: "row-1", status: "seen", classification: null }] };
     if (sql.includes("draft_state='none' RETURNING id")) return { rows: [{ id: "row-1" }], rowCount: 1 };
     if (sql.includes("LEFT JOIN inbox_labels"))
