@@ -69,8 +69,8 @@ const ROWS: Row[] = [
   {
     name: "Composio",
     status: "Actif",
-    role: "Connexion OAuth à Gmail ou Outlook, détention des jetons d’accès, appels à la messagerie (lecture, création de brouillons).",
-    data: "Jetons OAuth de la boîte connectée, contenu des e-mails lus et des brouillons créés, en transit.",
+    role: "Connexion OAuth à Gmail ou Outlook, détention des jetons d’accès, appels à la messagerie (lecture, création de brouillons ; libellés Orbi si l’option est activée) et, si l’option agenda est activée, lecture des plages occupées de Google Agenda ou du calendrier Outlook.",
+    data: "Jetons OAuth de la boîte et, le cas échéant, de l’agenda connectés ; contenu des e-mails lus et des brouillons créés, plages occupées de l’agenda (début, fin, statut), en transit.",
     location: <Todo>localisation Composio</Todo>,
     safeguards: <Todo>DPA Composio, clauses contractuelles types</Todo>,
   },
