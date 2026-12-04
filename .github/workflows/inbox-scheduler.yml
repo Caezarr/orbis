@@ -1,20 +1,15 @@
 name: Inbox scheduler
 
-# Vercel Hobby only runs daily crons, so the 5-minute inbox pass is triggered
-# from here. Daily jobs (retention, digest) stay in vercel.json.
+# Manual fallback only. Since 04/12/2026 the project is on Vercel Pro and the
+# 5-minute inbox pass is a Vercel cron (vercel.json), next to retention and
+# digest. GitHub did not honour "*/5" on this repository (15-24/11: every 3 to
+# 9 hours), so the schedule was removed; run this workflow by hand to trigger
+# one pass if the Vercel cron is down.
 # Needs repository secret CRON_SECRET (same value as in Vercel) and
 # repository variable ORBIS_APP_URL (public origin, no trailing slash).
 # Does nothing until both are set.
-#
-# GitHub does not honour "*/5" on this repository: from 15/11 to 24/11 the
-# schedule fired every 3 to 9 hours. The app therefore shows the time of the
-# last real check and says when it is late (src/lib/inbox/cadence.ts) instead
-# of promising the configured interval. A 5-minute cadence needs Vercel Pro or
-# a dedicated external scheduler.
 
 on:
-  schedule:
-    - cron: "*/5 * * * *"
   workflow_dispatch:
 
 concurrency:
