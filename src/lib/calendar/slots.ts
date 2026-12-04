@@ -1,4 +1,5 @@
 import type { BusyInterval } from "@/lib/integrations/calendar";
+import { isPublicHoliday } from "@/lib/followups/calendar";
 
 /*
  * Meeting slots computed by CODE from free/busy data. The model never chooses a
@@ -15,7 +16,7 @@ export type SupportedTimezone = (typeof supportedTimezones)[number];
 export const DEFAULT_TIMEZONE: SupportedTimezone = "Europe/Paris";
 
 /** Minutes since local midnight, [start, end). */
-export type Range = [number, number];
+type Range = [number, number];
 /** Index 0 = Sunday … 6 = Saturday (Date#getUTCDay convention). */
 export type WeeklyHours = Range[][];
 export type WorkingHours = { weekly: WeeklyHours; assumed: boolean };
@@ -48,7 +49,8 @@ export type MeetingPlan =
     };
 
 // Hard sanity bounds, whatever the hours source says: never before 07:00 or
-// after 20:00 local time, never on Sunday.
+// after 20:00 local time, never on Sunday, never on a public holiday of the
+// workspace's country (an owner's calendar rarely marks 25/12 or 11/11 busy).
 const EARLIEST = 7 * 60;
 const LATEST = 20 * 60;
 
@@ -61,7 +63,7 @@ export const DEFAULT_HOURS: WeeklyHours = [
   [[540, 720], [840, 1080]],
   [],
 ];
-export const DEFAULT_HOURS_LABEL = "du lundi au vendredi, 9h-12h et 14h-18h";
+const DEFAULT_HOURS_LABEL = "du lundi au vendredi, 9h-12h et 14h-18h";
 
 /* ------------------------------------------------------------------ */
 /* Timezone arithmetic without a library (Intl only).                  */
@@ -257,7 +259,7 @@ export function workingHours(statements: string[]): WorkingHours {
 /* ------------------------------------------------------------------ */
 /* Free slots.                                                         */
 /* ------------------------------------------------------------------ */
-export type SlotOptions = {
+type SlotOptions = {
   now: Date;
   timezone: SupportedTimezone;
   hours: WeeklyHours;
@@ -270,7 +272,7 @@ export type SlotOptions = {
   count: number;
   stepMinutes?: number;
 };
-export const SLOT_DEFAULTS = {
+const SLOT_DEFAULTS = {
   visitMinutes: 60,
   callMinutes: 30,
   bufferMinutes: 30,
@@ -315,6 +317,10 @@ export function computeFreeSlots(o: SlotOptions): Slot[] {
     const [y, m, d] = [date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate()];
     const weekday = date.getUTCDay();
     const starts: number[] = [];
+    if (isPublicHoliday({ y, m, d }, o.timezone)) {
+      perDay.push(starts);
+      continue;
+    }
     for (const [a, b] of o.hours[weekday] ?? []) {
       const lo = Math.max(a, EARLIEST);
       const hi = Math.min(b, LATEST);
@@ -404,7 +410,7 @@ const AVAILABILITY_ASK =
   /disponibilit|vos dispos|availability|available|beschikbaar|quel(le)?s? (jour|date|moment|creneau|créneau)/i;
 const SLOT_PLACEHOLDER = "[[À CONFIRMER : créneau]]";
 
-export type MeetingCheck = { body: string; issues: string[]; questions: string[] };
+type MeetingCheck = { body: string; issues: string[]; questions: string[] };
 /** Insert `block` before the closing paragraph (greeting/signature) when there is one. */
 function insertBeforeClosing(body: string, block: string) {
   const paragraphs = body.split(/\n{2,}/);

@@ -92,6 +92,35 @@ export default function Page() {
         <li>Le brouillon complet est créé dans votre boîte mail ; il y reste sous votre contrôle.</li>
       </ul>
 
+      <h3>Agenda (option désactivée par défaut)</h3>
+      <ul>
+        <li>
+          Si vous activez « Proposer des créneaux depuis votre agenda » dans les Réglages, vous connectez Google Agenda ou
+          le calendrier Outlook par une autorisation distincte, via Composio, qui en détient les jetons OAuth.
+        </li>
+        <li>
+          Pour une demande de rendez-vous, Orbis lit uniquement vos plages occupées des jours à venir (3 semaines au plus) :
+          heures de début et de fin, et statut libre ou occupé. Ni le titre, ni les participants, ni le lieu, ni la description
+          ne sont demandés. Ces plages restent en mémoire le temps du traitement et ne sont pas stockées ; seuls les
+          créneaux proposés dans le brouillon sont conservés (voir ci-dessus).
+        </li>
+        <li>Aucun événement n’est créé, modifié ou supprimé dans votre agenda.</li>
+      </ul>
+
+      <h3>Libellés Orbi (option désactivée par défaut)</h3>
+      <ul>
+        <li>
+          Si vous activez « Afficher les libellés Orbi », Orbis ajoute aux messages qu’il a triés ses propres libellés
+          (Gmail) ou catégories (Outlook), choisis à partir du classement : « Orbi · Devis », « Orbi · Client », « Orbi ·
+          Fournisseur », « Orbi · Admin », « Orbi · Brouillon prêt ». Vos autres libellés et catégories ne sont pas
+          modifiés.
+        </li>
+        <li>
+          Orbis conserve, pour chaque message libellé, son identifiant technique et les libellés Orbi appliqués, pour
+          pouvoir les retirer. « Retirer les libellés Orbi » dans les Réglages les enlève de votre messagerie.
+        </li>
+      </ul>
+
       <h3>Fiche entreprise</h3>
       <ul>
         <li>
@@ -101,7 +130,19 @@ export default function Page() {
         <li>
           Chaque information proposée peut être accompagnée de courtes citations (240 caractères au plus) dont les noms,
           adresses e-mail et numéros de téléphone de tiers sont masqués. Les citations sont effacées si vous rejetez
-          l’information.
+          l’information, ou si une autre version de la même information la remplace (vous en validez une autre, ou
+          vous répondez à la question d’Orbi sur ce sujet).
+        </li>
+        <li>
+          Ensuite, pour les brouillons d’Orbis réellement créés dans votre boîte ces 14 derniers jours (5 au plus à chaque
+          relève), Orbis lit la réponse que vous avez envoyée dans le même fil, pour savoir si le brouillon a servi tel
+          quel, modifié ou pas du tout. Seuls ce résultat, un taux de ressemblance et des longueurs sont conservés, jamais
+          le texte envoyé.
+        </li>
+        <li>
+          Si vous avez modifié le brouillon avant d’envoyer, l’aperçu du brouillon et votre réponse sont transmis au
+          fournisseur du modèle d’IA pour proposer au plus 2 règles ou corrections, avec une courte citation de votre
+          réponse masquée comme ci-dessus. Elles vont dans la même file de validation : rien n’est appliqué sans vous.
         </li>
         <li>Seules les informations que vous avez validées sont utilisées pour rédiger les brouillons.</li>
       </ul>
@@ -204,8 +245,10 @@ export default function Page() {
           ],
           ["Aperçu des brouillons de relance", "30 jours"],
           ["Identifiants, empreintes et classement des e-mails traités", "Durée de vie de l’espace"],
+          ["Plages occupées de l’agenda (option)", "Non stockées (mémoire, le temps du traitement)"],
+          ["Identifiants des messages libellés et libellés Orbi appliqués (option)", "Durée de vie de l’espace"],
           ["Fiche entreprise validée", "Durée de vie de l’espace, ou jusqu’à suppression par vous"],
-          ["Citations d’une information rejetée", "Effacées au rejet"],
+          ["Citations d’une information rejetée ou remplacée", "Effacées au rejet ou au remplacement"],
           [
             "Données de contact des demandes (nom, e-mail, domaine, besoin, budget, délai)",
             "Effacées 24 mois après la dernière activité, ou à la demande (« Effacer le contact »)",
@@ -241,11 +284,12 @@ export default function Page() {
         </li>
         <li>
           <strong>Suppression en ligne</strong> : le propriétaire peut supprimer l’espace et le compte depuis les Réglages
-          (connexion récente et confirmation écrite requises). La suppression révoque les connexions de messagerie chez
-          Composio, résilie l’abonnement et efface immédiatement toutes les données de l’espace. Un enregistrement minimal
+          (connexion récente et confirmation écrite requises). La suppression révoque les connexions de messagerie et d’agenda
+          chez Composio, résilie l’abonnement et efface immédiatement toutes les données de l’espace. Un enregistrement minimal
           sans donnée personnelle (identifiant haché, date, volumes supprimés) est conservé comme preuve de suppression.
           Les sauvegardes de l’hébergeur expirent selon <Todo>durée de rétention des sauvegardes Supabase</Todo>. Les
-          brouillons déjà créés dans votre boîte mail y restent ; vous pouvez les supprimer depuis votre messagerie.
+          brouillons déjà créés dans votre boîte mail y restent, ainsi que les libellés Orbi si vous ne les avez pas
+          retirés avant ; vous pouvez les supprimer depuis votre messagerie.
         </li>
         <li>
           <strong>Effacer un contact</strong> : depuis la liste « Demandes », l’action « Effacer le contact » supprime ses
@@ -268,7 +312,8 @@ export default function Page() {
       <h2>8. Sécurité</h2>
       <p>
         Mesures mises en place : chiffrement des échanges (HTTPS), jetons de messagerie détenus par Composio et jamais
-        transmis au modèle d’IA, autorisations OAuth limitées à la lecture et à la création de brouillons, cloisonnement des
+        transmis au modèle d’IA, autorisations OAuth limitées à la lecture et à la création de brouillons (et, pour les options que
+        vous activez, à la lecture des plages occupées de l’agenda et aux libellés Orbi), cloisonnement des
         données par espace, réauthentification avant les actions sensibles (suppression). <Todo>compléter : chiffrement au repos, contrôle d’accès interne, procédure de notification des violations</Todo>.
         Aucun système n’étant infaillible, ces mesures réduisent les risques sans pouvoir les supprimer totalement.
       </p>

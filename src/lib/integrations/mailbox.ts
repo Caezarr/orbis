@@ -43,7 +43,7 @@ import {
  */
 export type MailboxProvider = "gmail" | "outlook";
 export const mailboxProviders = ["gmail", "outlook"] as const;
-export type MailboxOperation =
+type MailboxOperation =
   | "list_inbound"
   | "list_sent"
   | "read_thread"
@@ -125,9 +125,9 @@ const providerId = z
   .min(1)
   .max(1024)
   .regex(/^[A-Za-z0-9_\-=+/.:]+$/);
-export const LIST_LIMITS = { maxMessages: 50, maxWindowDays: 31 } as const;
+const LIST_LIMITS = { maxMessages: 50, maxWindowDays: 31 } as const;
 /** Sent-mail reads (company sheet extraction): one bounded page, read-only. */
-export const SENT_LIST_LIMITS = { maxMessages: 200, maxWindowDays: 90 } as const;
+const SENT_LIST_LIMITS = { maxMessages: 200, maxWindowDays: 90 } as const;
 const listInput = z
   .object({
     windowDays: z.number().int().min(1).max(LIST_LIMITS.maxWindowDays),
@@ -287,6 +287,23 @@ export type DraftLedger = {
     | { state: "done"; receipt: DraftReceipt }
     | { state: "uncertain"; claimedAt: Date; attempts: number }
   >;
+  /**
+   * Current state of a key without claiming it (optional). Lets a caller settle
+   * an unconfirmed attempt before paying for a new body (see
+   * `settleUncertainDraft`). `payloadHash` is the hash of the claimed attempt.
+   */
+  peek?(
+    key: string,
+  ): Promise<
+    | { state: "none" }
+    | { state: "done"; receipt: DraftReceipt }
+    | {
+        state: "uncertain";
+        claimedAt: Date;
+        attempts: number;
+        payloadHash: string;
+      }
+  >;
   /** Re-claim an uncertain attempt after reconciliation found nothing. */
   retry(key: string): Promise<boolean>;
   record(key: string, receipt: DraftReceipt): Promise<void>;
@@ -298,15 +315,15 @@ export type DraftLedger = {
    */
   knownDraftIds?(threadId: string): Promise<string[]>;
 };
-export type MailboxIdentity = {
+type MailboxIdentity = {
   tenantId: string;
   workspaceId: string;
   connectedAccountId: string;
 };
 export const RECONCILE_RETRY_AFTER_MS = 10 * 60_000;
-export const MAX_DRAFT_ATTEMPTS = 3;
+const MAX_DRAFT_ATTEMPTS = 3;
 /** Tolerated gap between the database clock (claim) and the provider's. */
-export const RECONCILE_CLOCK_SKEW_MS = 2 * 60_000;
+const RECONCILE_CLOCK_SKEW_MS = 2 * 60_000;
 /** Epoch ms from a provider timestamp (ms number/string or ISO), else undefined. */
 function providerTime(value: unknown): number | undefined {
   const n =
@@ -530,6 +547,60 @@ export function mailboxClient(
       return [];
     }
   }
+  /** A recorded receipt, replayed. Live Outlook: recipients are re-read (not persisted). */
+  async function replayed(
+    receipt: DraftReceipt,
+  ): Promise<DraftReceipt & { created: false }> {
+    if (
+      provider === "outlook" &&
+      !receipt.simulated &&
+      receipt.recipients === undefined
+    )
+      return {
+        ...receipt,
+        recipients: await outlookDraftRecipients(
+          receipt.threadId,
+          receipt.draftId,
+        ),
+        created: false,
+      };
+    return { ...receipt, created: false };
+  }
+  /**
+   * Reconcile an unconfirmed attempt: the adopted (recorded) receipt, or null
+   * when the thread holds no draft from it. Ambiguous: throws, nothing adopted.
+   */
+  async function adoptReconciled(
+    key: string,
+    threadId: string,
+    claimedAt: Date,
+    payloadHash: string,
+    ledger: DraftLedger,
+  ): Promise<(DraftReceipt & { created: false }) | null> {
+    const found = await reconcileDraft(
+      threadId,
+      claimedAt,
+      new Set(await (ledger.knownDraftIds?.(threadId) ?? [])),
+    );
+    if (found.kind === "ambiguous")
+      throw new MailboxUncertainError(
+        "A previous draft attempt is unconfirmed and the thread's drafts cannot be told apart; nothing was adopted or created.",
+      );
+    if (found.kind === "none") return null;
+    const receipt: DraftReceipt = {
+      threadId,
+      payloadHash,
+      policyHash: MAILBOX_POLICY_HASH,
+      draftId: found.draftId,
+      simulated: false,
+      reconciled: true,
+      ...(provider === "outlook"
+        ? { recipients: await outlookDraftRecipients(threadId, found.draftId) }
+        : {}),
+    };
+    await ledger.record(key, receipt);
+    return { ...receipt, created: false };
+  }
 
   return {
     provider,
@@ -568,6 +639,44 @@ export function mailboxClient(
       return messages.map((m) => ({ ...m, fromOwner: sent.has(m.id) }));
     },
     /**
+     * Settle an attempt left unconfirmed BEFORE a new body is generated: adopt
+     * the draft it created (`receipt`), or say a new attempt may run now
+     * (`retry`, then `createReplyDraft` reconciles once more and re-claims).
+     * Ambiguous, too early or out of attempts: throws `MailboxUncertainError`,
+     * so the caller pays for no model call while nothing can be written.
+     * Never calls the provider's write tool. Without `ledger.peek`: `retry`.
+     */
+    async settleUncertainDraft(
+      input: { idempotencyKey: string; threadId: string },
+      ledger: DraftLedger,
+    ): Promise<
+      | { kind: "receipt"; receipt: DraftReceipt & { created: false } }
+      | { kind: "retry" }
+    > {
+      if (!ledger.peek || options.mode === "test") return { kind: "retry" };
+      const state = await ledger.peek(input.idempotencyKey);
+      if (state.state === "none") return { kind: "retry" };
+      if (state.state === "done")
+        return { kind: "receipt", receipt: await replayed(state.receipt) };
+      const threadId = providerId.parse(input.threadId);
+      const adopted = await adoptReconciled(
+        input.idempotencyKey,
+        threadId,
+        state.claimedAt,
+        state.payloadHash,
+        ledger,
+      );
+      if (adopted) return { kind: "receipt", receipt: adopted };
+      if (
+        state.attempts >= MAX_DRAFT_ATTEMPTS ||
+        Date.now() - state.claimedAt.getTime() < RECONCILE_RETRY_AFTER_MS
+      )
+        throw new MailboxUncertainError(
+          "A previous draft attempt is unconfirmed; waiting before reconciling again.",
+        );
+      return { kind: "retry" };
+    },
+    /**
      * Idempotent draft creation. A claimed-but-unconfirmed attempt is reconciled
      * by listing drafts in the thread before any retry; uncertain outcomes are
      * never reported as success.
@@ -600,24 +709,7 @@ export function mailboxClient(
         policyHash: MAILBOX_POLICY_HASH,
       };
       const claim = await ledger.claim(input.idempotencyKey, payloadHash);
-      if (claim.state === "done") {
-        // A replayed live Outlook receipt does not persist its recipients:
-        // re-read them so the caller's recipient check still runs.
-        if (
-          provider === "outlook" &&
-          !claim.receipt.simulated &&
-          claim.receipt.recipients === undefined
-        )
-          return {
-            ...claim.receipt,
-            recipients: await outlookDraftRecipients(
-              payload.threadId,
-              claim.receipt.draftId,
-            ),
-            created: false,
-          };
-        return { ...claim.receipt, created: false };
-      }
+      if (claim.state === "done") return replayed(claim.receipt);
       if (options.mode === "test") {
         // Test mode never reaches the provider; receipt marks the simulation.
         const receipt = {
@@ -630,34 +722,14 @@ export function mailboxClient(
         return { ...receipt, created: false };
       }
       if (claim.state === "uncertain") {
-        const found = await reconcileDraft(
+        const adopted = await adoptReconciled(
+          input.idempotencyKey,
           payload.threadId,
           claim.claimedAt,
-          new Set(await (ledger.knownDraftIds?.(payload.threadId) ?? [])),
+          payloadHash,
+          ledger,
         );
-        if (found.kind === "ambiguous")
-          throw new MailboxUncertainError(
-            "A previous draft attempt is unconfirmed and the thread's drafts cannot be told apart; nothing was adopted or created.",
-          );
-        if (found.kind === "found") {
-          const existing = found.draftId;
-          const receipt = {
-            ...base,
-            draftId: existing,
-            simulated: false,
-            reconciled: true,
-            ...(provider === "outlook"
-              ? {
-                  recipients: await outlookDraftRecipients(
-                    payload.threadId,
-                    existing,
-                  ),
-                }
-              : {}),
-          };
-          await ledger.record(input.idempotencyKey, receipt);
-          return { ...receipt, created: false };
-        }
+        if (adopted) return adopted;
         if (
           claim.attempts >= MAX_DRAFT_ATTEMPTS ||
           Date.now() - claim.claimedAt.getTime() < RECONCILE_RETRY_AFTER_MS ||

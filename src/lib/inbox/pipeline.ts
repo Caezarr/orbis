@@ -4,6 +4,7 @@ import {
   MailboxPolicyError,
   MailboxUncertainError,
   type DraftLedger,
+  type DraftReceipt,
   type MailboxClient,
 } from "@/lib/integrations/mailbox";
 import type { MailMessage } from "@/lib/integrations/mailbox-normalize";
@@ -57,6 +58,10 @@ export type MessageRow = {
   rowId: string;
   status: MessageStatus;
   classification: Classification | null;
+  /** What the last draft attempt stored (kept when an unconfirmed attempt is settled). */
+  flags?: string[];
+  draftPreview?: string | null;
+  questions?: string[];
 };
 export type MessageUpdate = Partial<{
   status: MessageStatus;
@@ -116,7 +121,6 @@ export type BatchStats = {
   /** Visible triage pass (labels/categories), counts only. */
   labels?: Record<string, number | boolean>;
 };
-export class LeaseLostError extends Error {}
 /** Model output failed schema validation (treated like a model failure). */
 class InvalidModelOutput extends Error {}
 
@@ -125,7 +129,7 @@ const TERMINAL: ReadonlySet<MessageStatus> = new Set([
   "drafted",
   "needs_review",
 ]);
-export const contentHash = (m: MailMessage) =>
+const contentHash = (m: MailMessage) =>
   createHash("sha256")
     .update(
       JSON.stringify([
@@ -138,7 +142,7 @@ export const contentHash = (m: MailMessage) =>
       ]),
     )
     .digest("hex");
-export const draftIdempotencyKey = (batch: InboxBatch, messageId: string) =>
+const draftIdempotencyKey = (batch: InboxBatch, messageId: string) =>
   createHash("sha256")
     .update(
       JSON.stringify([
@@ -162,7 +166,8 @@ export async function processMailboxBatch(params: {
   mailbox: Pick<
     MailboxClient,
     "listInbound" | "listSent" | "readThread" | "createReplyDraft"
-  >;
+  > &
+    Partial<Pick<MailboxClient, "settleUncertainDraft">>;
   model: InboxModel;
   store: InboxStore;
   context: ReplyContext;
@@ -331,6 +336,35 @@ export async function processMailboxBatch(params: {
     const flags = injectionSignals(`${message.subject}\n${message.text}`).map(
       (s) => `injection_suspected:${s}`,
     );
+    /** A draft is in the mailbox (new, replayed or adopted): record it once. */
+    const recordDraft = async (
+      rowId: string,
+      receipt: DraftReceipt,
+      recipient: string,
+      draftFlags: string[],
+      draft: { body: string; questions: string[] },
+    ) => {
+      stats.draftsCreated = (stats.draftsCreated ?? 0) + 1;
+      markConversation(message, drafted);
+      const mismatch = draftRecipientMismatch(receipt, recipient);
+      await store.update(rowId, {
+        status: mismatch ? "needs_review" : "drafted",
+        flags: mismatch ? [...draftFlags, "recipient_mismatch"] : draftFlags,
+      });
+      if (mismatch) stats.needsReview++;
+      else stats.drafted++;
+      if (store.recordQuestions) {
+        const questions = draftQuestions(draft.body, draft.questions, {
+          thirdParties: [
+            recipient,
+            ...(message.from?.name ? [message.from.name] : []),
+          ],
+        });
+        // Best effort: a question bookkeeping failure never undoes a draft.
+        if (questions.length)
+          await store.recordQuestions(rowId, questions).catch(() => {});
+      }
+    };
     try {
       let classification = row.classification;
       if (!classification) {
@@ -376,7 +410,10 @@ export async function processMailboxBatch(params: {
           .track({ rowId: row.rowId, message, classification })
           .catch(() => {});
       }
-      if (stats.drafted >= batch.maxDrafts) {
+      // Counts every draft written into the mailbox this run, including those
+      // held on an unconfirmed recipient (needs_review): each is one more
+      // draft in the client's mailbox.
+      if ((stats.draftsCreated ?? 0) >= batch.maxDrafts) {
         // Stays non-terminal: a later batch with remaining quota drafts it.
         await store.update(row.rowId, {
           flags: [...flags, "awaiting_draft_quota"],
@@ -416,6 +453,26 @@ export async function processMailboxBatch(params: {
         });
         stats.skipped++;
         continue;
+      }
+      if (row.status === "uncertain" && mailbox.settleUncertainDraft) {
+        // A previous attempt may have written its draft: settle it before any
+        // model call. Adopted → that attempt's stored preview stays the one
+        // shown; still unconfirmed → no new body is paid for (throws).
+        if (!(await store.heartbeat())) {
+          stats.leaseLost = true;
+          break;
+        }
+        const settled = await mailbox.settleUncertainDraft(
+          { idempotencyKey: draftIdempotencyKey(batch, message.id), threadId: message.threadId },
+          store.ledger(row.rowId),
+        );
+        if (settled.kind === "receipt") {
+          await recordDraft(row.rowId, settled.receipt, recipient, row.flags ?? [], {
+            body: row.draftPreview ?? "",
+            questions: row.questions ?? [],
+          });
+          continue;
+        }
       }
       if (!(await store.reserveBudget(row.rowId, costs.draftCents))) {
         stats.budgetExhausted = true;
@@ -508,26 +565,7 @@ export async function processMailboxBatch(params: {
         },
         store.ledger(row.rowId),
       );
-      stats.draftsCreated = (stats.draftsCreated ?? 0) + 1;
-      markConversation(message, drafted);
-      const mismatch = draftRecipientMismatch(receipt, recipient);
-      await store.update(row.rowId, {
-        status: mismatch ? "needs_review" : "drafted",
-        flags: mismatch ? [...allFlags, "recipient_mismatch"] : allFlags,
-      });
-      if (mismatch) stats.needsReview++;
-      else stats.drafted++;
-      if (store.recordQuestions) {
-        const questions = draftQuestions(guarded.body, guarded.questions, {
-          thirdParties: [
-            recipient,
-            ...(message.from?.name ? [message.from.name] : []),
-          ],
-        });
-        // Best effort: a question bookkeeping failure never undoes a draft.
-        if (questions.length)
-          await store.recordQuestions(row.rowId, questions).catch(() => {});
-      }
+      await recordDraft(row.rowId, receipt, recipient, allFlags, guarded);
     } catch (error) {
       if (error instanceof MailboxPolicyError) throw error;
       if (error instanceof MailboxUncertainError) {

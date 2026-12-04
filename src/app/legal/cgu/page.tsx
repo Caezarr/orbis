@@ -50,7 +50,7 @@ export default function Page() {
           classe et crée des <strong>brouillons</strong> de réponse directement dans votre boîte ;
         </li>
         <li>
-          si vous l’activez, Orbis prépare de nouveaux brouillons en continu (environ toutes les 15 minutes) ;
+          si vous l’activez, Orbis prépare de nouveaux brouillons en continu, à intervalle régulier (au plus souvent toutes les 15 minutes ; l’heure de la dernière vérification est affichée dans l’application) ;
         </li>
         <li>
           Orbis peut préparer des brouillons de relance lorsqu’une demande reste sans réponse après un nombre de jours ouvrés
@@ -67,11 +67,31 @@ export default function Page() {
         <li>un rapport hebdomadaire présente des chiffres agrégés (nombre de demandes, de brouillons, etc.).</li>
       </ul>
 
+      <h3>Options désactivées par défaut</h3>
+      <ul>
+        <li>
+          <strong>Créneaux depuis votre agenda</strong> : si vous l’activez dans les Réglages et connectez votre agenda
+          par une autorisation distincte (Google Agenda : <code>calendar.freebusy</code> ; Outlook :{" "}
+          <code>Calendars.ReadBasic</code>), Orbis lit uniquement vos plages occupées des jours à venir (3 semaines au
+          plus) pour proposer 2 ou 3 créneaux libres dans un brouillon de rendez-vous. Ni le titre, ni les participants,
+          ni la description de vos événements ne sont lus. Aucun événement n’est créé, modifié ou supprimé ;
+        </li>
+        <li>
+          <strong>Libellés Orbi dans votre messagerie</strong> : si vous l’activez, Orbis ajoute aux messages qu’il a
+          triés ses propres libellés (Gmail) ou catégories (Outlook) : « Orbi · Devis », « Orbi · Client », « Orbi ·
+          Fournisseur », « Orbi · Admin » et « Orbi · Brouillon prêt ». Il ne touche à aucun autre libellé ni à aucune
+          autre catégorie, et vous pouvez tout retirer depuis les Réglages. Sur Outlook, l’accès{" "}
+          <code>Mail.ReadWrite</code> déjà accordé suffit. Sur Gmail, modifier les libellés d’un message demande en plus
+          l’autorisation <code>gmail.modify</code>, absente des accès listés ci-dessus.
+        </li>
+      </ul>
+
       <h3>Ce que le service ne fait pas</h3>
       <p>
-        La fonction de brouillons d’Orbis <strong>n’envoie jamais d’e-mail</strong>, ne transfère ni ne supprime aucun
-        message de votre boîte. Chaque brouillon reste dans votre messagerie jusqu’à ce que vous décidiez de le modifier, de
-        l’envoyer vous-même ou de le supprimer.
+        La fonction de brouillons d’Orbis <strong>n’envoie jamais d’e-mail</strong>, ne transfère, ne déplace, n’archive
+        ni ne supprime aucun message de votre boîte. Les seules modifications faites dans votre messagerie sont les
+        brouillons et, si vous avez activé l’option, les libellés Orbi. Chaque brouillon reste dans votre messagerie jusqu’à ce que vous
+        décidiez de le modifier, de l’envoyer vous-même ou de le supprimer.
       </p>
 
       <h2>3. Votre responsabilité sur les brouillons</h2>

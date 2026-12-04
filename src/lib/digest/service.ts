@@ -4,6 +4,7 @@ import { PlatformError } from "@/lib/platform/auth";
 import { workspaceContext } from "@/lib/platform/context";
 import { transaction } from "@/lib/platform/db";
 import { FOLLOWUP_READY_SQL, maskEmail } from "@/lib/followups/detect";
+import { DECIDED_AT_SQL, WRONG_RECIPIENT_DRAFT_SQL } from "@/lib/inbox/decided";
 import { scoped, type Identity } from "@/lib/operations/worker";
 import { composeDigest, isEmptyDigest, normalizeCounts, type DigestCounts, type DigestMessage } from "./compose";
 import {
@@ -33,7 +34,7 @@ const DAY_MS = 86_400_000;
 /** First digest, or after a long pause: never look back further than this. */
 export const MAX_WINDOW_MS = 7 * DAY_MS;
 
-export type DigestSettingsView = {
+type DigestSettingsView = {
   enabled: boolean;
   /** Masked address the digest goes to (the account e-mail at opt-in). */
   recipient?: string;
@@ -102,13 +103,14 @@ type Ids = { workspaceId: string; tenantId: string };
 export async function digestCounts(db: PoolClient, ids: Ids, since: Date, until: Date): Promise<DigestCounts> {
   const p = [ids.workspaceId, ids.tenantId];
   const inbox = (
-    await db.query<{ drafts: string; questions: string; simulated: string; review: string }>(
+    await db.query<{ drafts: string; questions: string; simulated: string; review: string; recipient: string }>(
       `SELECT
         count(*) FILTER (WHERE status='drafted' AND draft_state<>'simulated' AND drafted_at>$3 AND drafted_at<=$4)::text AS drafts,
         count(*) FILTER (WHERE status='drafted' AND draft_state<>'simulated' AND drafted_at>$3 AND drafted_at<=$4 AND jsonb_array_length(questions)>0)::text AS questions,
         count(*) FILTER (WHERE status='drafted' AND draft_state='simulated' AND drafted_at>$3 AND drafted_at<=$4)::text AS simulated,
-        count(*) FILTER (WHERE status IN ('needs_review','uncertain') AND updated_at>$3 AND updated_at<=$4)::text AS review
-       FROM inbox_messages WHERE workspace_id=$1 AND tenant_id=$2 AND updated_at>$3`,
+        count(*) FILTER (WHERE status IN ('needs_review','uncertain') AND NOT ${WRONG_RECIPIENT_DRAFT_SQL} AND ${DECIDED_AT_SQL}>$3 AND ${DECIDED_AT_SQL}<=$4)::text AS review,
+        count(*) FILTER (WHERE ${WRONG_RECIPIENT_DRAFT_SQL} AND ${DECIDED_AT_SQL}>$3 AND ${DECIDED_AT_SQL}<=$4)::text AS recipient
+       FROM inbox_messages m WHERE workspace_id=$1 AND tenant_id=$2`,
       [...p, since, until],
     )
   ).rows[0];
@@ -133,14 +135,16 @@ export async function digestCounts(db: PoolClient, ids: Ids, since: Date, until:
     draftsReady: Number(inbox?.drafts ?? 0),
     draftsWithQuestions: Number(inbox?.questions ?? 0),
     needsReview: Number(inbox?.review ?? 0),
+    recipientToCheck: Number(inbox?.recipient ?? 0),
     orbiQuestions: Number(questions?.n ?? 0),
     followupsReady: Number(followups?.n ?? 0),
-    simulatedDrafts: Number(inbox?.simulated ?? 0) + Number(followups?.simulated ?? 0),
+    simulatedDrafts: Number(inbox?.simulated ?? 0),
+    simulatedFollowups: Number(followups?.simulated ?? 0),
   });
 }
 
-export type SubscriberOutcome = "not_due" | "skipped_empty" | DigestOutcome;
-export type DigestDeps = {
+type SubscriberOutcome = "not_due" | "skipped_empty" | DigestOutcome;
+type DigestDeps = {
   mode?: DigestDeliveryMode;
   counts?: typeof digestCounts;
   compose?: (counts: DigestCounts) => DigestMessage;
@@ -201,7 +205,7 @@ export async function runDigestForSubscriber(db: PoolClient, identity: Identity,
   return outcome;
 }
 
-export type DigestPassResult = {
+type DigestPassResult = {
   due: number;
   simulated: number;
   sent: number;
@@ -210,7 +214,7 @@ export type DigestPassResult = {
   failed: number;
   errors: number;
 };
-export type DigestPassDeps = DigestDeps & {
+type DigestPassDeps = DigestDeps & {
   discover?: (limit: number) => Promise<Identity[]>;
   run?: (identity: Identity, fn: (db: PoolClient) => Promise<SubscriberOutcome>) => Promise<SubscriberOutcome>;
   clock?: () => Date;
@@ -218,7 +222,7 @@ export type DigestPassDeps = DigestDeps & {
 };
 
 /** Ids only. Runs as the runtime role with no tenant context. */
-export async function discoverDueDigests(limit: number): Promise<Identity[]> {
+async function discoverDueDigests(limit: number): Promise<Identity[]> {
   return transaction(async (db) =>
     (
       await db.query<{ tenant_id: string; workspace_id: string; user_id: string }>(
