@@ -321,7 +321,8 @@ type MailboxIdentity = {
   connectedAccountId: string;
 };
 export const RECONCILE_RETRY_AFTER_MS = 10 * 60_000;
-const MAX_DRAFT_ATTEMPTS = 3;
+/** Draft attempts per message (the ledger column is CHECKed to 0..3). */
+export const MAX_DRAFT_ATTEMPTS = 3;
 /** Tolerated gap between the database clock (claim) and the provider's. */
 const RECONCILE_CLOCK_SKEW_MS = 2 * 60_000;
 /** Epoch ms from a provider timestamp (ms number/string or ISO), else undefined. */
