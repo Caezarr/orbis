@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import type { Identity } from "@/lib/operations/worker";
+import { MAX_DRAFT_ATTEMPTS } from "@/lib/integrations/mailbox";
 import { INBOX_CONTRACT } from "@/lib/runtime/inbox-replies";
 import { inboxMode } from "./service";
 
@@ -15,7 +16,30 @@ export const CURSOR_OVERLAP_MS = 5 * 60_000;
 const DAY_MS = 86_400_000;
 /** Flags/statuses that must be revisited by the next incremental batch. */
 const PINNED_FLAG = "awaiting_draft_quota";
-const PINNED_STATUS = new Set(["uncertain"]);
+/**
+ * A message older than this never holds the cursor back: the incremental list
+ * would otherwise grow without bound behind one stuck row.
+ */
+const PIN_MAX_AGE_DAYS = 31;
+
+type CursorRow = {
+  received_at: Date | null;
+  status: string;
+  flags: string[];
+  /** Draft ledger attempts (absent = 0). */
+  draft_attempts?: number;
+};
+/**
+ * Still needs a later pass: held by the per-batch draft cap (classified,
+ * flagged), or a draft attempt left unconfirmed that may still be reconciled
+ * or retried. An attempt out of tries stays « à vérifier » in Today and no
+ * longer holds the cursor (no list call per batch forever).
+ */
+function pinned(row: CursorRow) {
+  if (row.status === "uncertain")
+    return (row.draft_attempts ?? 0) < MAX_DRAFT_ATTEMPTS;
+  return row.status === "classified" && row.flags.includes(PINNED_FLAG);
+}
 
 function continuousMaxDrafts() {
   const n = Number(process.env.ORBIS_INBOX_CONTINUOUS_MAX_DRAFTS);
@@ -54,20 +78,15 @@ export function slotRequestKey(
  * just before the oldest such message so it is listed again (dedup keeps
  * already-terminal rows free of model cost).
  */
-export function nextCursor(
-  rows: { received_at: Date | null; status: string; flags: string[] }[],
-  current: Date | null,
-) {
+export function nextCursor(rows: CursorRow[], current: Date | null) {
   const dated = rows.filter(
     (r): r is typeof r & { received_at: Date } => r.received_at instanceof Date,
   );
   if (!dated.length) return current;
-  const pinned = dated.filter(
-    (r) => PINNED_STATUS.has(r.status) || r.flags.includes(PINNED_FLAG),
-  );
-  if (pinned.length)
+  const waiting = dated.filter(pinned);
+  if (waiting.length)
     return new Date(
-      Math.min(...pinned.map((r) => r.received_at.getTime())) - 1,
+      Math.min(...waiting.map((r) => r.received_at.getTime())) - 1,
     );
   const newest = new Date(
     Math.max(...dated.map((r) => r.received_at.getTime())),
@@ -163,14 +182,28 @@ export async function advanceCursor(
     )
   ).rows[0];
   if (!settings) return null;
+  // This batch's rows, plus rows of earlier batches (same account and mission
+  // version) that still wait for a pass. A message re-listed by this batch
+  // keeps the batch_id of the batch that first saw it: without the second
+  // half, a message left waiting by an earlier batch (draft cap reached again,
+  // attempt still unconfirmed) was dropped as soon as newer mail arrived, and
+  // never drafted.
   const rows = (
-    await db.query<{
-      received_at: Date | null;
-      status: string;
-      flags: string[];
-    }>(
-      "SELECT received_at,status,flags FROM inbox_messages WHERE workspace_id=$1 AND tenant_id=$2 AND batch_id=$3",
-      [...ids, batch.id],
+    await db.query<CursorRow>(
+      `SELECT received_at,status,flags,draft_attempts FROM inbox_messages m
+       WHERE m.workspace_id=$1 AND m.tenant_id=$2 AND (m.batch_id=$3 OR (
+         m.connected_account_id=$4
+         AND m.mission_version=(SELECT b.mission_version FROM inbox_batches b WHERE b.id=$3 AND b.workspace_id=$1 AND b.tenant_id=$2)
+         AND m.received_at > now() - make_interval(days => $5)
+         AND ((m.status='uncertain' AND m.draft_attempts<$6) OR (m.status='classified' AND m.flags ? $7))))`,
+      [
+        ...ids,
+        batch.id,
+        batch.connectedAccountId,
+        PIN_MAX_AGE_DAYS,
+        MAX_DRAFT_ATTEMPTS,
+        PINNED_FLAG,
+      ],
     )
   ).rows;
   const cursor = nextCursor(rows, settings.cursor_at);
