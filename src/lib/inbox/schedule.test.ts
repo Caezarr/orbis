@@ -90,6 +90,45 @@ describe("cursor logic", () => {
       ),
     ).toEqual(new Date(at("2026-10-02T10:05:00Z").getTime() - 1));
   });
+  it("an attempt out of tries, or a stale cap flag, no longer holds the cursor", () => {
+    expect(
+      nextCursor(
+        [
+          {
+            received_at: at("2026-10-02T10:09:00Z"),
+            status: "drafted",
+            flags: [],
+          },
+          {
+            received_at: at("2026-10-02T10:05:00Z"),
+            status: "uncertain",
+            flags: [],
+            draft_attempts: 3,
+          },
+          {
+            received_at: at("2026-10-02T10:04:00Z"),
+            status: "skipped",
+            flags: ["awaiting_draft_quota"],
+          },
+        ],
+        at("2026-10-02T10:00:00Z"),
+      ),
+    ).toEqual(at("2026-10-02T10:09:00Z"));
+    // Still has tries left: keeps waiting.
+    expect(
+      nextCursor(
+        [
+          {
+            received_at: at("2026-10-02T10:05:00Z"),
+            status: "uncertain",
+            flags: [],
+            draft_attempts: 2,
+          },
+        ],
+        at("2026-10-02T10:00:00Z"),
+      ),
+    ).toEqual(new Date(at("2026-10-02T10:05:00Z").getTime() - 1));
+  });
   it("one request key per account and slot", () => {
     const a = slotRequestKey("acc", at("2026-10-02T10:01:00Z"), 15);
     expect(slotRequestKey("acc", at("2026-10-02T10:14:59Z"), 15)).toBe(a);
@@ -202,6 +241,55 @@ describe("enqueueDueIncremental", () => {
       "tenant-a",
       "acc",
       at("2026-10-02T10:12:00Z"),
+    ]);
+  });
+});
+
+describe("advanceCursor keeps messages left waiting by an earlier batch", () => {
+  it("a message still over the draft cap from the previous batch holds the cursor", async () => {
+    // Batch b2 re-listed m1 (row still carries b1's batch_id, draft cap hit
+    // again) and saw newer mail m2. Before: only b2's rows were read, the
+    // cursor jumped past m1 and m1 was never drafted.
+    query.mockImplementation(async (sql: string) => {
+      if (sql.startsWith("SELECT cursor_at"))
+        return { rows: [{ cursor_at: at("2026-10-02T10:04:59Z") }] };
+      if (sql.startsWith("SELECT received_at"))
+        return {
+          rows: [
+            {
+              received_at: at("2026-10-02T10:20:00Z"),
+              status: "drafted",
+              flags: [],
+              draft_attempts: 1,
+            },
+            {
+              received_at: at("2026-10-02T10:05:00Z"),
+              status: "classified",
+              flags: ["awaiting_draft_quota"],
+              draft_attempts: 0,
+            },
+          ],
+        };
+      return { rows: [], rowCount: 1 };
+    });
+    expect(
+      await advanceCursor(db, identity, { id: "b2", connectedAccountId: "acc" }),
+    ).toEqual(at("2026-10-02T10:04:59.999Z"));
+    const select = query.mock.calls.find(([sql]) =>
+      sql.startsWith("SELECT received_at"),
+    )!;
+    // Same account, same mission version, bounded age, tries left only.
+    expect(select[0]).toContain("m.batch_id=$3 OR");
+    expect(select[0]).toContain("m.connected_account_id=$4");
+    expect(select[0]).toContain("mission_version");
+    expect(select[1]).toEqual([
+      "ws-a",
+      "tenant-a",
+      "b2",
+      "acc",
+      31,
+      3,
+      "awaiting_draft_quota",
     ]);
   });
 });
