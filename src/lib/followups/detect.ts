@@ -102,19 +102,35 @@ export type FollowupState = {
   draftedAt: string | null;
   ownerMessageAt: string;
   draftState?: string;
+  /**
+   * Paid model calls (classification, draft, claim check) charged to this row
+   * since its owner message (`pipeline_usage.ref_id`). Bounds the retries of a
+   * failed stage.
+   */
+  paidCalls?: number;
 };
+/**
+ * Paid model calls a failed stage may spend on the same owner message. A
+ * failure that repeats (model output rejected on this thread, provider error on
+ * draft creation) would otherwise be retried, and paid again, at every check
+ * for up to 60 days. Same SQL bound in `beginFollowup`.
+ */
+export const FAILED_FOLLOWUP_MAX_PAID_CALLS = 4;
 /**
  * A stage row that produced no draft can be reconsidered (same row, same
  * stage): "not_needed" once the owner wrote a newer message, "failed" (model or
- * provider error) on the next check.
+ * provider error) on the next check while it has spent fewer than
+ * FAILED_FOLLOWUP_MAX_PAID_CALLS paid calls, then only after a newer owner
+ * message.
  */
 export function reconsiderable(f: FollowupState, lastOwnerAt: string | null) {
   if (f.draftedAt || (f.draftState && f.draftState !== "none")) return false;
-  if (f.status === "failed") return true;
+  const newerOwnerMessage = !!lastOwnerAt && lastOwnerAt > f.ownerMessageAt;
+  if (f.status === "failed") return newerOwnerMessage || (f.paidCalls ?? 0) < FAILED_FOLLOWUP_MAX_PAID_CALLS;
   // "needs_review" without a draft = stopped at the recipient check, before any
   // write: like "not_needed", reconsidered once the owner wrote a newer message
   // (the check runs again on the latest customer message), never on its own.
-  return (f.status === "not_needed" || f.status === "needs_review") && !!lastOwnerAt && lastOwnerAt > f.ownerMessageAt;
+  return (f.status === "not_needed" || f.status === "needs_review") && newerOwnerMessage;
 }
 
 /**

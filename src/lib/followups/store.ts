@@ -3,7 +3,7 @@ import type { PoolClient } from "pg";
 import type { DraftLedger, DraftReceipt } from "@/lib/integrations/mailbox";
 import { RECONCILE_INTERVAL, threadDraftIds, workspaceBudgetAllows, type Scoped } from "@/lib/inbox/store";
 import type { ModelUsage } from "@/lib/runtime/inbox-replies";
-import type { PipelineStatus } from "./detect";
+import { FAILED_FOLLOWUP_MAX_PAID_CALLS, type PipelineStatus } from "./detect";
 import type { FollowupSettings, FollowupStore, RequestStore, TrackedItem, UsageKind } from "./tracker";
 
 /*
@@ -37,6 +37,14 @@ export async function loadPipelineSettings(db: Pick<PoolClient, "query">, ids: I
 }
 
 /** Same monthly cap as tasks, inbox drafts and the brain; reservation in pipeline_usage. */
+/**
+ * Paid model calls charged to one follow-up row (`alias`) since the owner
+ * message it follows up on: usage rows are never deleted, and a reclaim for a
+ * newer owner message moves `owner_message_at`, which restarts the count.
+ */
+function paidCallsSql(alias: string) {
+  return `SELECT count(*) FROM pipeline_usage u WHERE u.workspace_id=${alias}.workspace_id AND u.tenant_id=${alias}.tenant_id AND u.ref_id=${alias}.id AND u.kind IN ('followup_classify','followup_draft') AND u.created_at>${alias}.owner_message_at`;
+}
 async function reservePipelineBudget(db: PoolClient, ids: Ids, kind: UsageKind, refId: string, cents: number) {
   if (!(await workspaceBudgetAllows(db, ids, cents))) return null;
   const id = randomUUID();
@@ -124,7 +132,9 @@ type ItemRow = {
   created_at: Date;
   snoozed_until: Date | null;
   followups_dismissed: boolean;
-  followups: { stage: number; status: string; drafted_at: string | null; owner_message_at: string; draft_state: string }[] | null;
+  followups:
+    | { stage: number; status: string; drafted_at: string | null; owner_message_at: string; draft_state: string; paid_calls?: number | string }[]
+    | null;
 };
 const iso = (d: Date | string | null | undefined) => (d ? new Date(d).toISOString() : null);
 
@@ -220,7 +230,8 @@ export function postgresFollowupStore(
         const rows = (
           await db.query<ItemRow>(
             `SELECT i.id,i.thread_id,i.kind,i.contact_email,i.status,i.first_customer_at,i.first_replied_at,i.relance_at,i.created_at,i.snoozed_until,i.followups_dismissed,
-               (SELECT jsonb_agg(jsonb_build_object('stage',f.stage,'status',f.status,'drafted_at',f.drafted_at,'owner_message_at',f.owner_message_at,'draft_state',f.draft_state) ORDER BY f.stage)
+               (SELECT jsonb_agg(jsonb_build_object('stage',f.stage,'status',f.status,'drafted_at',f.drafted_at,'owner_message_at',f.owner_message_at,'draft_state',f.draft_state,
+                  'paid_calls',CASE WHEN f.status='failed' THEN (${paidCallsSql("f")}) ELSE 0 END) ORDER BY f.stage)
                 FROM followups f WHERE f.pipeline_item_id=i.id AND f.workspace_id=i.workspace_id AND f.tenant_id=i.tenant_id) AS followups
              FROM pipeline_items i
              WHERE i.workspace_id=$1 AND i.tenant_id=$2 AND i.connected_account_id=$3 AND i.next_check_at IS NOT NULL AND i.next_check_at<=now()
@@ -248,6 +259,7 @@ export function postgresFollowupStore(
               draftedAt: iso(f.drafted_at),
               ownerMessageAt: iso(f.owner_message_at)!,
               draftState: f.draft_state,
+              paidCalls: Number(f.paid_calls ?? 0),
             })),
           }),
         );
@@ -267,15 +279,17 @@ export function postgresFollowupStore(
     beginFollowup: (itemId, input) =>
       run(async (db) => {
         const id = randomUUID();
-        // New stage, or reclaim a stage row that produced no draft (failed /
-        // not needed or held at the recipient check, for an older owner
-        // message). Never touches a drafted row.
+        // New stage, or reclaim a stage row that produced no draft (failed,
+        // within its paid-call bound or for a newer owner message; not needed
+        // or held at the recipient check, for a newer owner message). Never
+        // touches a drafted row.
         const r = await db.query<{ id: string }>(
           `INSERT INTO followups(id,workspace_id,tenant_id,pipeline_item_id,stage,status,owner_message_at,due_at)
            VALUES($1,$2,$3,$4,$5,'drafting',$6,$7)
            ON CONFLICT(pipeline_item_id,stage) DO UPDATE SET status='drafting', owner_message_at=EXCLUDED.owner_message_at, due_at=EXCLUDED.due_at, reason=NULL, updated_at=now()
            WHERE followups.workspace_id=$2 AND followups.tenant_id=$3 AND followups.draft_state='none' AND followups.drafted_at IS NULL
-             AND (followups.status='failed' OR (followups.status IN ('not_needed','needs_review') AND followups.owner_message_at<EXCLUDED.owner_message_at))
+             AND ((followups.status='failed' AND (followups.owner_message_at<EXCLUDED.owner_message_at OR (${paidCallsSql("followups")})<${FAILED_FOLLOWUP_MAX_PAID_CALLS}))
+               OR (followups.status IN ('not_needed','needs_review') AND followups.owner_message_at<EXCLUDED.owner_message_at))
            RETURNING id`,
           [id, ...p(ids), itemId, input.stage, input.ownerMessageAt, input.dueAt],
         );

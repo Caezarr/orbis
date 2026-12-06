@@ -9,6 +9,7 @@ import {
   nextStatus,
   observeThread,
   reconsiderable,
+  FAILED_FOLLOWUP_MAX_PAID_CALLS,
   type FollowupContext,
 } from "./detect";
 import { verifyRequest } from "./request";
@@ -143,6 +144,17 @@ describe("decideFollowup", () => {
     expect(reconsiderable(notNeeded, waiting.lastOwnerAt)).toBe(false);
     expect(reconsiderable(notNeeded, "2026-10-05T08:00:00.000Z")).toBe(true);
     expect(reconsiderable({ ...failed, draftState: "uncertain" }, waiting.lastOwnerAt)).toBe(false);
+  });
+  it("a failed stage stops being retried once it spent its paid calls, until the owner writes again", () => {
+    const failed = { stage: 1, status: "failed", draftedAt: null, ownerMessageAt: waiting.lastOwnerAt, draftState: "none" };
+    const now = new Date("2026-10-12T08:00:00Z");
+    expect(reconsiderable({ ...failed, paidCalls: FAILED_FOLLOWUP_MAX_PAID_CALLS - 1 }, waiting.lastOwnerAt)).toBe(true);
+    const spent = { ...failed, paidCalls: FAILED_FOLLOWUP_MAX_PAID_CALLS };
+    expect(reconsiderable(spent, waiting.lastOwnerAt)).toBe(false);
+    // No new stage either: the spent stage-1 row produced no draft.
+    expect(decideFollowup(waiting, ctx({ existing: [spent] }), now)).toMatchObject({ action: "none", reason: "previous_pending" });
+    // A newer owner message is a new context: retried again.
+    expect(reconsiderable(spent, "2026-10-05T08:00:00.000Z")).toBe(true);
   });
   it("a stage held at the recipient check (no draft) blocks until the owner writes again, then is reconsidered", () => {
     const held = { stage: 1, status: "needs_review", draftedAt: null, ownerMessageAt: waiting.lastOwnerAt, draftState: "none" };
