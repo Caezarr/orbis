@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mailboxName, moveSelection, plural, shortcutFor, todayState, uncertainties } from "./today-view";
+import { mailboxName, moreDraftsNote, moveSelection, newInfoNote, plural, regenerationNotice, shortcutFor, todayState, uncertainties } from "./today-view";
 
 describe("uncertainties", () => {
   it("merges questions and placeholders without duplicates, and lists warnings", () => {
@@ -78,5 +78,32 @@ describe("copy helpers", () => {
     expect(plural(3, "brouillon", "brouillons")).toBe("3 brouillons");
     expect(mailboxName("outlook")).toBe("Outlook");
     expect(mailboxName(undefined)).toBe("votre boîte mail");
+  });
+});
+
+describe("drafts copy in test mode (simulated drafts are not in the mailbox)", () => {
+  it("sends to the Drafts folder only when drafts are real", () => {
+    expect(moreDraftsNote(10, "Gmail", "scoped_autonomy")).toBe(
+      "Les 10 plus récents sont affichés. Les autres vous attendent dans le dossier Brouillons de Gmail.",
+    );
+    for (const mode of ["test", undefined] as const) {
+      const note = moreDraftsNote(10, "Outlook", mode);
+      expect(note).not.toMatch(/dossier Brouillons/);
+      expect(note).toMatch(/rien n’a été écrit dans Outlook/);
+    }
+  });
+  it("says where the old draft is, per draft state", () => {
+    expect(newInfoNote([{ simulated: false }], "Gmail")).toMatch(/l’ancien reste dans votre dossier Brouillons de Gmail/);
+    const sim = newInfoNote([{ simulated: true }, { simulated: true }], "Gmail");
+    expect(sim).not.toMatch(/reste dans votre dossier/);
+    expect(sim).toMatch(/simulé \(mode test\) : il n’a jamais été écrit dans Gmail/);
+    expect(newInfoNote([{ simulated: true }, { simulated: false }], "Outlook")).toMatch(
+      /reste dans votre dossier Brouillons de Outlook .*sauf s’il était simulé/,
+    );
+  });
+  it("regeneration notice does not claim a simulated draft stays in the mailbox", () => {
+    expect(regenerationNotice("created")).toMatch(/L’ancien brouillon reste dans votre boîte/);
+    expect(regenerationNotice("simulated")).not.toMatch(/reste dans votre boîte/);
+    expect(regenerationNotice("simulated")).toMatch(/simulé \(mode test\)/);
   });
 });

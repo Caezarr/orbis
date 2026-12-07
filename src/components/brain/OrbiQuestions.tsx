@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { OrbiSays } from "@/components/product/OrbiSays";
+import { newInfoNote } from "@/lib/inbox/today-view";
 import { flagLabels } from "@/lib/start/flow";
 import s from "./brain.module.css";
 
@@ -116,8 +117,7 @@ export function OrbiQuestions({
         <div className={s.group}>
           <h3>Nouvelle info disponible</h3>
           <p className={s.fine} style={{ margin: 0 }}>
-            Ces brouillons ont été préparés avant votre réponse. Orbi peut en préparer un nouveau ; l’ancien reste dans
-            votre dossier Brouillons de {mailbox} (Orbi ne supprime jamais rien).
+            {newInfoNote(newInfo, mailbox)}
           </p>
           <ul className={s.list}>
             {newInfo.map((d) => {

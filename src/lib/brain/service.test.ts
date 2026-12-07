@@ -203,6 +203,14 @@ describe("regeneration (new info available)", () => {
     expect(sqls().some((s) => s.startsWith("INSERT INTO brain_jobs") && s.includes("'regenerate_draft'"))).toBe(true);
     expect(sqls().some((s) => /\bDELETE\b/i.test(s))).toBe(false);
   });
+  it("does not say a simulated draft (mode test) stays in the mailbox", async () => {
+    handler = (sql) =>
+      sql.startsWith("SELECT id,provider,connected_account_id") ? { rows: [{ ...msg, draft_state: "simulated" }] } :
+      sql.includes("AS pending") ? { rows: [{ n: "0", pending: "0" }] } : undefined;
+    const r = await inSession(() => requestRegeneration(msg.id));
+    expect(r.notice).not.toMatch(/reste dans votre boîte/);
+    expect(r.notice).toMatch(/simulé \(mode test\)/);
+  });
   it("refuses while one is pending and after three", async () => {
     handler = (sql) =>
       sql.startsWith("SELECT id,provider,connected_account_id") ? { rows: [msg] } :
