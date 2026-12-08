@@ -26,6 +26,7 @@ import {
 } from "@/lib/start/flow";
 import {
   mailboxName,
+  moreDraftsNote,
   moveSelection,
   plural,
   shortcutFor,
@@ -376,8 +377,7 @@ export function TodayDecisions() {
           </ol>
           {counts.draftsReady > drafts.length && (
             <p className={s.fine}>
-              Les {drafts.length} plus récents sont affichés. Les autres vous
-              attendent dans le dossier Brouillons de {mailbox}.
+              {moreDraftsNote(drafts.length, mailbox, digest.mode)}
             </p>
           )}
         </section>

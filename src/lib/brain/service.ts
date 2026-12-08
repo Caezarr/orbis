@@ -3,6 +3,7 @@ import type { PoolClient } from "pg";
 import { z } from "zod";
 import { inboxMode } from "@/lib/inbox/service";
 import { monthlyCapCents } from "@/lib/inbox/store";
+import { regenerationNotice } from "@/lib/inbox/today-view";
 import { PlatformError } from "@/lib/platform/auth";
 import { workspaceContext } from "@/lib/platform/context";
 import { currentEntitlement } from "@/lib/billing/entitlements-store";
@@ -395,7 +396,6 @@ export async function requestRegeneration(inboxMessageId: string) {
   return {
     id,
     status: "queued",
-    notice:
-      "Orbi prépare un nouveau brouillon dans la même conversation. L’ancien brouillon reste dans votre boîte : supprimez-le vous-même si besoin.",
+    notice: regenerationNotice(row.draft_state),
   };
 }

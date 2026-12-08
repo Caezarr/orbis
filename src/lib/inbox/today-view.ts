@@ -90,3 +90,37 @@ export const plural = (n: number, one: string, many: string) => `${n} ${n > 1 ? 
 export function mailboxName(provider?: string) {
   return provider === "outlook" ? "Outlook" : provider === "gmail" ? "Gmail" : "votre boîte mail";
 }
+
+/**
+ * Note under Today's draft list when more drafts are ready than shown. In
+ * `test` mode the drafts are simulated: nothing was written to the mailbox, so
+ * the note must not send the owner to a Drafts folder where they do not exist.
+ */
+export function moreDraftsNote(shown: number, mailbox: string, mode?: "test" | "scoped_autonomy") {
+  const head = `Les ${shown} plus récents sont affichés.`;
+  return mode === "scoped_autonomy"
+    ? `${head} Les autres vous attendent dans le dossier Brouillons de ${mailbox}.`
+    : `${head} Les autres sont simulés eux aussi (mode test) : rien n’a été écrit dans ${mailbox}.`;
+}
+
+/**
+ * Note above "Nouvelle info disponible": where the old draft is. A simulated
+ * draft (mode test) was never written to the mailbox, so it does not "stay"
+ * in the Drafts folder.
+ */
+export function newInfoNote(items: readonly { simulated: boolean }[], mailbox: string) {
+  const head = "Ces brouillons ont été préparés avant votre réponse. Orbi peut en préparer un nouveau ;";
+  const simulated = items.filter((d) => d.simulated).length;
+  if (simulated === 0)
+    return `${head} l’ancien reste dans votre dossier Brouillons de ${mailbox} (Orbi ne supprime jamais rien).`;
+  if (simulated === items.length)
+    return `${head} l’ancien était simulé (mode test) : il n’a jamais été écrit dans ${mailbox}.`;
+  return `${head} l’ancien reste dans votre dossier Brouillons de ${mailbox} (Orbi ne supprime jamais rien), sauf s’il était simulé (mode test) : celui-là n’a jamais été écrit dans ${mailbox}.`;
+}
+
+/** Notice after a regeneration request, from the state of the draft it replaces. */
+export function regenerationNotice(previousDraftState: string) {
+  return previousDraftState === "simulated"
+    ? "Orbi prépare un nouveau brouillon dans la même conversation. L’ancien était simulé (mode test) : rien n’avait été écrit dans votre boîte."
+    : "Orbi prépare un nouveau brouillon dans la même conversation. L’ancien brouillon reste dans votre boîte : supprimez-le vous-même si besoin.";
+}
