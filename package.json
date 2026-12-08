@@ -22,7 +22,7 @@
     "@ai-sdk/anthropic": "^4.0.114",
     "@ai-sdk/openai": "^4.0.125",
     "@composio/core": "^0.18.1",
-    "@paper-design/shaders": "0.0.82",
+    "@paper-design/shaders": "0.0.84",
     "@react-three/fiber": "^9.8.2",
     "@shadergradient/react": "^2.4.20",
     "@supabase/ssr": "^0.12.7",
