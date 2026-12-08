@@ -1,14 +1,14 @@
 {
-  "$schema": "https://unpkg.com/knip@5/schema.json",
+  "$schema": "https://unpkg.com/knip@6/schema.json",
   "entry": ["scripts/*.{ts,mjs}"],
   "project": ["src/**/*.{ts,tsx}", "scripts/**/*.{ts,mjs}", "e2e/**/*.ts"],
+  "ignoreExportsUsedInFile": true,
   "ignoreDependencies": [
     "three",
     "three-stdlib",
     "camera-controls",
     "@react-three/fiber",
     "@types/three",
-    "postcss",
     "prettier",
     "tailwindcss"
   ]
