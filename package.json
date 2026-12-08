@@ -33,7 +33,7 @@
     "cheerio": "^1.2.0",
     "clsx": "^2.1.1",
     "ipaddr.js": "^2.5.0",
-    "lucide-react": "^1.65.0",
+    "lucide-react": "^1.87.0",
     "motion": "^13.2.0",
     "nanoid": "^6.0.2",
     "next": "16.5.0",
