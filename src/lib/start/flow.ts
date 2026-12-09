@@ -281,6 +281,24 @@ const pendingSchema = z
   .object({ v: z.literal(1), savedAt: z.number(), profile: startProfileSchema })
   .strict();
 
+/**
+ * Reads a TTL-bound browser value and deletes it when it is present but expired,
+ * malformed or tampered with: browser storage never expires on its own, and the
+ * privacy page promises the /start profile is not kept past its TTL.
+ */
+export function readExpiring<T>(
+  store: Pick<Storage, "getItem" | "removeItem"> | null | undefined,
+  key: string,
+  decode: (raw: string | null) => T | null,
+): T | null {
+  if (!store) return null;
+  const raw = store.getItem(key);
+  if (raw === null) return null;
+  const value = decode(raw);
+  if (value === null) store.removeItem(key);
+  return value;
+}
+
 export function encodePending(profile: StartProfile, now = Date.now()) {
   return JSON.stringify({ v: 1, savedAt: now, profile });
 }
