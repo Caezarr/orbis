@@ -13,7 +13,8 @@ import {
   stripePriceId,
 } from "./plans";
 import { clearPriceCache, displayPrices } from "./stripe";
-import { bannerFor, type EntitlementView } from "./view";
+import { bannerFor, entitlementView, type EntitlementView } from "./view";
+import { resolveEntitlement } from "./entitlements";
 import { PlansView, type BillingData } from "@/components/billing/SubscriptionPlans";
 import { PlanBannerView } from "@/components/billing/PlanBanner";
 
@@ -127,6 +128,33 @@ describe("billing UI", () => {
     expect(quota?.body).toContain("pause");
     expect(bannerFor(view({ state: "past_due", plan: "solo", canProcess: false, reason: "past_due", message: "x" }))?.cta).toBe("Gérer mon abonnement");
     expect(bannerFor(view({ state: "expired", canProcess: false, reason: "trial_expired", message: "fin" }))?.title).toBe("Essai terminé.");
+  });
+  it("never promises a resume that will not happen on its own", () => {
+    const paused = (over: Partial<EntitlementView>) =>
+      renderToStaticMarkup(createElement(PlansView, { data: data({ entitlement: view({ canProcess: false, continuousPaused: true, ...over }) }), onCheckout: () => undefined }));
+    // Ended trial, unpaid or canceled plan: paused until the owner acts.
+    for (const over of [
+      { state: "expired", reason: "trial_expired", message: "Votre essai est terminé." },
+      { state: "expired", reason: "trial_drafts_used", message: "Brouillons de l’essai utilisés." },
+      { state: "past_due", plan: "solo", reason: "past_due", message: "Paiement en attente." },
+      { state: "canceled", plan: "solo", reason: "canceled", message: "Abonnement résilié." },
+    ] as Partial<EntitlementView>[]) {
+      const html = paused(over);
+      expect(html).toContain("Les brouillons en continu sont en pause");
+      expect(html).not.toMatch(/reprendront automatiquement/);
+    }
+    // A reached quota on a renewing plan comes back with the new period.
+    const quota = { plan: "solo", state: "active", reason: "quota_reached", draftsUsed: 300, draftsIncluded: 300, draftsRemaining: 0, periodEnd: "2026-11-05T12:00:00.000Z", trialStarted: false } as const;
+    expect(paused(quota)).toContain("Ils reprendront automatiquement le 5 novembre.");
+    // …unless the subscription ends with this period.
+    const ending = view({ ...quota, canProcess: false, continuousPaused: true, cancelAtPeriodEnd: true });
+    expect(paused({ ...quota, cancelAtPeriodEnd: true })).not.toMatch(/reprendront automatiquement/);
+    expect(bannerFor(ending)?.body).not.toMatch(/reprend le/);
+    expect(bannerFor(ending)?.cta).toBe("Gérer mon abonnement");
+    expect(entitlementView(
+      resolveEntitlement({ subscription: { plan: "solo", status: "active", periodStart: new Date("2026-10-05T00:00:00Z"), periodEnd: new Date("2026-11-05T00:00:00Z"), cancelAtPeriodEnd: true }, trial: null, draftsUsed: 10_000, now: new Date("2026-10-20T00:00:00Z") }),
+      { enforced: true, continuousEnabled: true },
+    ).message).toContain("ne reprendra pas de lui-même");
   });
   it("is silent for a comfortable paid plan or when enforcement is off", () => {
     expect(bannerFor(view({ plan: "solo", state: "active", draftsUsed: 10, draftsIncluded: 300, draftsRemaining: 290 }))).toBeNull();
