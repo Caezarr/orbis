@@ -107,14 +107,36 @@ export function parseRobots(text: string, agent = "orbiscompanyreader") {
   const rules = (own.length ? own : groups.filter((g) => g.agents.includes("*"))).flatMap((g) => g.rules);
   return { rules, sitemaps };
 }
-function ruleMatches(pattern: string, path: string) {
+/**
+ * RFC 9309 § 2.2.3 match: `*` is any sequence, a trailing `$` anchors the end,
+ * otherwise the pattern is a prefix. robots.txt comes from the site the
+ * visitor typed (untrusted): no RegExp is built from it, since `.*` per `*`
+ * backtracks exponentially (8 stars on a 60-char path blocked the event loop
+ * for 22 s). Greedy wildcard matching with one backtrack point is
+ * O(pattern × path) at worst.
+ */
+export function ruleMatches(pattern: string, path: string) {
   if (!pattern) return false;
   const anchored = pattern.endsWith("$");
-  const body = (anchored ? pattern.slice(0, -1) : pattern)
-    .split("*")
-    .map((s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))
-    .join(".*");
-  return new RegExp(`^${body}${anchored ? "$" : ""}`).test(path);
+  const p = (anchored ? pattern.slice(0, -1) : `${pattern}*`).replace(/\*{2,}/g, "*");
+  let i = 0; // path
+  let j = 0; // pattern
+  let star = -1; // pattern index of the last `*`
+  let from = 0; // path index that `*` was last tried at
+  while (i < path.length) {
+    if (j < p.length && p[j] === "*") {
+      star = j++;
+      from = i;
+    } else if (j < p.length && p[j] === path[i]) {
+      i++;
+      j++;
+    } else if (star >= 0) {
+      j = star + 1;
+      i = ++from;
+    } else return false;
+  }
+  while (j < p.length && p[j] === "*") j++;
+  return j === p.length;
 }
 /** Longest matching rule wins; Allow wins a tie; no rule = allowed. */
 export function robotsAllows(rules: Rule[], pathWithQuery: string) {
