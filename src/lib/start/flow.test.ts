@@ -7,6 +7,7 @@ import {
   encodePreviewShown,
   likelyQuestions,
   quotePreview,
+  readExpiring,
   deriveStep,
   encodePending,
   inboxErrorKind,
@@ -126,6 +127,45 @@ describe("pending profile storage", () => {
     expect(decodePending("{")).toBeNull();
     expect(decodePending(JSON.stringify({ v: 1, savedAt: 1, profile: { name: "x" } }), 2)).toBeNull();
     expect(decodePending("x".repeat(20_001))).toBeNull();
+  });
+});
+
+describe("expiring browser values", () => {
+  const profile = profileFromDescription("Une description de vingt caractères au moins.");
+  function memory(entries: Record<string, string>) {
+    const data = new Map(Object.entries(entries));
+    return {
+      data,
+      getItem: (k: string) => data.get(k) ?? null,
+      removeItem: (k: string) => void data.delete(k),
+    };
+  }
+  it("keeps and returns a value still within its TTL", () => {
+    const store = memory({ k: encodePending(profile, Date.now()) });
+    expect(readExpiring(store, "k", decodePending)).toEqual(profile);
+    expect(store.data.has("k")).toBe(true);
+  });
+  it("deletes an expired profile instead of leaving it in the browser", () => {
+    const store = memory({ k: encodePending(profile, Date.now() - PENDING_TTL_MS - 1) });
+    expect(readExpiring(store, "k", decodePending)).toBeNull();
+    expect(store.data.has("k")).toBe(false);
+  });
+  it("deletes unreadable or tampered values, and an expired preview marker", () => {
+    const store = memory({
+      bad: "{",
+      shape: JSON.stringify({ v: 1, savedAt: Date.now(), profile: { name: "x" } }),
+      marker: encodePreviewShown(true, Date.now() - PENDING_TTL_MS - 1),
+    });
+    expect(readExpiring(store, "bad", decodePending)).toBeNull();
+    expect(readExpiring(store, "shape", decodePending)).toBeNull();
+    expect(readExpiring(store, "marker", decodePreviewShown)).toBeNull();
+    expect(store.data.size).toBe(0);
+  });
+  it("does nothing without storage or without a value", () => {
+    expect(readExpiring(null, "k", decodePending)).toBeNull();
+    const store = memory({ other: "x" });
+    expect(readExpiring(store, "k", decodePending)).toBeNull();
+    expect(store.data.get("other")).toBe("x");
   });
 });
 

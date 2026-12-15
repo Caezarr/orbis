@@ -19,6 +19,7 @@ import {
   PENDING_KEY,
   PREVIEW_SHOWN_KEY,
   quotePreview,
+  readExpiring,
   progressPhase,
   splitPlaceholders,
   stepState,
@@ -71,7 +72,7 @@ function storage(kind: "local" | "session") {
 }
 function readPending() {
   try {
-    return decodePending(storage("local")?.getItem(PENDING_KEY) ?? null);
+    return readExpiring(storage("local"), PENDING_KEY, decodePending);
   } catch {
     return null;
   }
@@ -85,7 +86,7 @@ function writePending(profile: StartProfile | null) {
 }
 function previewShown(): { ai: boolean } | null {
   try {
-    return decodePreviewShown(storage("local")?.getItem(PREVIEW_SHOWN_KEY) ?? null);
+    return readExpiring(storage("local"), PREVIEW_SHOWN_KEY, decodePreviewShown);
   } catch {
     return null;
   }
@@ -205,6 +206,7 @@ export function StartFlow({
   useEffect(() => {
     const timer = setTimeout(async () => {
       const stored = readPending();
+      previewShown(); // drops an expired marker even if no profile is saved this visit
       const params = new URLSearchParams(window.location.search);
       const connected = params.get("connected");
       const back = connected === "gmail" || connected === "outlook" ? connected : null;
@@ -790,7 +792,7 @@ function AccountStep({
           Magic link and Google/Microsoft come back through /api/auth/callback → /start. */}
       <AuthPanel options={authOptions} returnTo="/start" initialMode="sign-up" onSignedIn={() => window.location.reload()} />
       <p className={s.fine}>
-        Le profil est conservé sur cet appareil pendant 24 heures au plus, jamais dans un lien. Un lien de connexion doit être
+        Le profil reste utilisable sur cet appareil pendant 24 heures, jamais dans un lien. Un lien de connexion doit être
         ouvert dans ce même navigateur.
       </p>
     </div>
