@@ -14,15 +14,39 @@ const ROLE_LABELS: Record<string, string> = {
 type Tab = "people" | "groups" | "roles" | "usage";
 const TABS: { id: Tab; label: string; full?: boolean }[] = [
   { id: "people", label: "Personnes" },
-  { id: "groups", label: "Groupes" },
+  // Groups are only read by the frozen work overview: in V1 a group would be
+  // saved and then used by nothing.
+  { id: "groups", label: "Groupes", full: true },
   { id: "roles", label: "Rôles" },
   // Mission run usage belongs to the frozen horizontal product.
   { id: "usage", label: "Consommation des missions", full: true },
 ];
 
-/** Réglages › Équipe. `full` = frozen surfaces enabled (adds mission usage and the legacy JSON export). */
-export function TeamSettings({ full = false }: { full?: boolean }) {
+export type TeamSettingsOptions = {
+  /** Frozen surfaces enabled: adds groups, mission usage and the legacy JSON export. */
+  full?: boolean;
+  /**
+   * `/api/v1/team` adds a person only in offline mode (local JSON store). With
+   * accounts it answers 501 (no invitation service), so the form would always fail.
+   */
+  canAddMembers?: boolean;
+};
+
+/** What Réglages › Équipe shows; only features that work on this deployment. */
+export function teamLayout({ full = false, canAddMembers = false }: TeamSettingsOptions) {
+  return {
+    tabs: TABS.filter((t) => full || !t.full),
+    memberForm: canAddMembers,
+    directoryNote: canAddMembers
+      ? "L’annuaire sert à organiser votre équipe. Les invitations par e-mail ne sont pas encore disponibles : seules les personnes qui se connectent avec leur propre compte ont accès à l’espace."
+      : "Ajouter une personne à l’espace n’est pas encore possible : les invitations ne sont pas construites. Une personne qui se connecte avec son propre compte obtient aujourd’hui un espace séparé, sans accès à vos demandes ni à vos brouillons.",
+  };
+}
+
+/** Réglages › Équipe. See `TeamSettingsOptions`. */
+export function TeamSettings({ full = false, canAddMembers = false }: TeamSettingsOptions) {
   const { data, loading, reload } = useWorkspace<StoreState>();
+  const layout = teamLayout({ full, canAddMembers });
   const [tab, setTab] = useState<Tab>("people"),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
@@ -54,7 +78,14 @@ export function TeamSettings({ full = false }: { full?: boolean }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
-      if (!r.ok) throw new Error(r.status === 403 ? "Votre rôle ne permet pas de modifier l’équipe." : "Enregistrement impossible. Vérifiez les champs et réessayez.");
+      if (!r.ok)
+        throw new Error(
+          r.status === 403
+            ? "Votre rôle ne permet pas de modifier l’équipe."
+            : r.status === 501
+              ? "Ajouter une personne n’est pas disponible sur ce déploiement."
+              : "Enregistrement impossible. Vérifiez les champs et réessayez.",
+        );
       await reload();
       form.reset();
       setNotice("Enregistré dans l’annuaire de l’espace.");
@@ -67,7 +98,7 @@ export function TeamSettings({ full = false }: { full?: boolean }) {
   return (
     <div className={s.page} style={{ maxWidth: "none" }}>
       <nav className={s.tabs} aria-label="Sections de l’équipe">
-        {TABS.filter((t) => full || !t.full).map((t) => (
+        {layout.tabs.map((t) => (
           <button
             key={t.id}
             type="button"
@@ -97,10 +128,7 @@ export function TeamSettings({ full = false }: { full?: boolean }) {
         <>
           <section className={s.section}>
             <h2>Annuaire de l’espace</h2>
-            <p>
-              L’annuaire sert à organiser votre équipe. Les invitations par e-mail ne sont pas encore disponibles : seules
-              les personnes qui se connectent avec leur propre compte ont accès à l’espace.
-            </p>
+            <p>{layout.directoryNote}</p>
             {data.memberships.map((m) => (
               <div className={s.row} key={m.id}>
                 <div>
@@ -111,6 +139,7 @@ export function TeamSettings({ full = false }: { full?: boolean }) {
               </div>
             ))}
           </section>
+          {layout.memberForm && (
           <form key="person" className={s.section} onSubmit={save}>
             <h2>Ajouter une personne</h2>
             <div className={s.grid}>
@@ -135,9 +164,10 @@ export function TeamSettings({ full = false }: { full?: boolean }) {
               {busy ? "Enregistrement…" : "Ajouter à l’annuaire"}
             </button>
           </form>
+          )}
         </>
       )}
-      {tab === "groups" && (
+      {full && tab === "groups" && (
         <>
           <section className={s.section}>
             <h2>Vos groupes</h2>
