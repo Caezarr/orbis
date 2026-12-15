@@ -5,8 +5,15 @@ import { getStore, mutateStore } from "@/lib/store/store";
 import { nowIso } from "@/lib/time";
 import { id } from "@/lib/ids";
 
+/*
+ * Frozen surface (404 unless ORBIS_FROZEN_SURFACES_ENABLED). Owner/admin only
+ * even then: the profile written here is a trusted reply source that every
+ * inbox draft cites (src/lib/inbox/context.ts), and it renames the workspace.
+ */
 export async function POST(request: Request) {
-  return withWorkspaceRequest(request, async () => {
+  return withWorkspaceRequest(
+    request,
+    async () => {
   const body = (await request.json().catch(() => null)) as { input?: string } | null;
   const input = typeof body?.input === "string" ? body.input.trim() : "";
   if (!input || input.length > 8000) return fail("Provide a website or an explanation, up to 8,000 characters.");
@@ -43,5 +50,7 @@ export async function POST(request: Request) {
     });
   });
   return ok({ jobId: id("job"), profile });
-  });
+    },
+    { requireRole: ["owner", "admin"] },
+  );
 }
