@@ -32,7 +32,9 @@ export default function KnowledgePage() {
       });
       if (!r.ok)
         throw new Error(
-          "Could not save this source. Check that both fields contain text.",
+          r.status === 403
+            ? "Only an owner or admin can add a source."
+            : "Could not save this source. Check that both fields contain text.",
         );
       await reload();
       form.reset();
