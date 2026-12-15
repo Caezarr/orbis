@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { PaidPlanKey, PlanOffer } from "@/lib/billing/plans";
-import type { EntitlementView } from "@/lib/billing/view";
+import { pauseNote, type EntitlementView } from "@/lib/billing/view";
 import { TaskLedger } from "@/components/product/TaskLedger";
 import s from "./billing.module.css";
 
@@ -51,7 +51,7 @@ function StatusPanel({ e }: { e: EntitlementView }) {
         </>
       )}
       {e.cancelAtPeriodEnd && date(e.periodEnd) && <p>Résiliation programmée : la formule reste active jusqu’au {date(e.periodEnd)}.</p>}
-      {e.continuousPaused && <p>Les brouillons en continu sont en pause et reprendront automatiquement.</p>}
+      {pauseNote(e) && <p>{pauseNote(e)}</p>}
     </section>
   );
 }

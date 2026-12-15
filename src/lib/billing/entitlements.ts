@@ -183,7 +183,13 @@ export function capForSubscription(status: string, plan: PaidPlanKey, catalog = 
 }
 
 /** French copy for a blocked entitlement (UI + API errors). */
-export function blockMessage(reason: BlockReason): string {
+/**
+ * `cancelAtPeriodEnd`: a paid plan whose cancellation is scheduled ends at the
+ * end of this period, so a reached quota does not come back on its own.
+ */
+export function blockMessage(reason: BlockReason, opts: { cancelAtPeriodEnd?: boolean } = {}): string {
+  if (reason === "quota_reached" && opts.cancelAtPeriodEnd)
+    return "Quota atteint : tous les brouillons inclus ce mois-ci ont été utilisés. Votre abonnement prend fin à la fin de cette période : le traitement ne reprendra pas de lui-même.";
   switch (reason) {
     case "trial_expired":
       return "Votre essai est terminé. Vos brouillons passés restent consultables ; choisissez une formule pour reprendre le traitement.";
