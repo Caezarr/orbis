@@ -82,7 +82,7 @@ export function planCatalog(env: Env = process.env): Readonly<Record<PlanKey, Pl
     equipe: Object.freeze({
       key: "equipe",
       label: "Équipe",
-      description: "Pour une petite équipe qui partage les demandes clients.",
+      description: "Pour une entreprise qui reçoit ses demandes sur plusieurs boîtes mail.",
       mailboxes: equipeBoxes,
       includedDrafts: equipe,
       monthlyCapCents: envInt(env, "ORBIS_PLAN_EQUIPE_CAP_CENTS", PLAN_DEFAULTS.equipeCapCents, 0, 1_000_000),
