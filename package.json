@@ -21,7 +21,7 @@
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.119",
     "@ai-sdk/openai": "^4.0.125",
-    "@composio/core": "^0.18.1",
+    "@composio/core": "^0.34.0",
     "@paper-design/shaders": "0.0.84",
     "@react-three/fiber": "^9.8.2",
     "@shadergradient/react": "^2.4.20",
