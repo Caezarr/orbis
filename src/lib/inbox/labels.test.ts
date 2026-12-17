@@ -91,7 +91,10 @@ describe("cleanupLabels", () => {
       pending: async () => rows,
       markRemoved: async (id) => void removed.push(id),
       markUncertain: async () => {},
-      remaining: async () => ({ total: rows.length - removed.length, real: 0 }),
+      remaining: async () => ({
+        total: rows.length - removed.length,
+        real: rows.filter((r) => r.mode !== "test" && !removed.includes(r.id)).length,
+      }),
     };
     return { store, removed };
   }
@@ -109,7 +112,7 @@ describe("cleanupLabels", () => {
     const result = await cleanupLabels({ mode: "scoped_autonomy", client: () => c, store });
     expect(setOrbiLabels.mock.calls).toEqual([["m-b", []]]);
     expect(removed).toEqual(["a", "b"]);
-    expect(result).toMatchObject({ removed: 2, remaining: 0 });
+    expect(result).toMatchObject({ removed: 2, removedFromMailbox: 1, remaining: 0, remainingInMailbox: 0 });
   });
   it("test mode never writes to the mailbox, even to undo", async () => {
     const { store, removed } = cleanupStore([row("b", "scoped_autonomy")]);
@@ -117,6 +120,6 @@ describe("cleanupLabels", () => {
     const result = await cleanupLabels({ mode: "test", client: factory, store });
     expect(factory).not.toHaveBeenCalled();
     expect(removed).toEqual([]);
-    expect(result.skippedRealInTestMode).toBe(1);
+    expect(result).toMatchObject({ skippedRealInTestMode: 1, removedFromMailbox: 0, remaining: 1, remainingInMailbox: 1 });
   });
 });

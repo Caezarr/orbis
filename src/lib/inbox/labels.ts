@@ -275,9 +275,13 @@ export type CleanupStore = {
 type CleanupResult = {
   removed: number;
   failed: number;
+  /** Real labels removed from the mailbox by this call (simulated rows excluded). */
+  removedFromMailbox: number;
   /** Real (provider) labels left because the current mode is `test`. */
   skippedRealInTestMode: number;
   remaining: number;
+  /** Rows still open that stand for a label really in the mailbox. */
+  remainingInMailbox: number;
 };
 /**
  * Bounded cleanup. Simulated rows are closed without a provider call. Real rows
@@ -294,8 +298,10 @@ export async function cleanupLabels(params: {
   const result: CleanupResult = {
     removed: 0,
     failed: 0,
+    removedFromMailbox: 0,
     skippedRealInTestMode: 0,
     remaining: 0,
+    remainingInMailbox: 0,
   };
   const clients = new Map<string, LabelClient>();
   for (const row of await params.store.pending(params.limit ?? 25)) {
@@ -319,12 +325,15 @@ export async function cleanupLabels(params: {
       await client.setOrbiLabels(row.messageId, []);
       await params.store.markRemoved(row.id);
       result.removed++;
+      result.removedFromMailbox++;
     } catch {
       await params.store.markUncertain(row.id).catch(() => {});
       result.failed++;
     }
   }
-  result.remaining = (await params.store.remaining()).total;
+  const left = await params.store.remaining();
+  result.remaining = left.total;
+  result.remainingInMailbox = left.real;
   return result;
 }
 

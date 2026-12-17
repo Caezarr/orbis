@@ -1,6 +1,14 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import {
+  addCleanupCall,
+  CLEANUP_CALLS_PER_CLICK,
+  cleanupMessage,
+  shouldCallAgain,
+  type CleanupCall,
+  type CleanupTotals,
+} from "@/lib/inbox/label-cleanup-message";
 import s from "./account.module.css";
 
 type View = {
@@ -93,20 +101,16 @@ export function InboxFeatureSettings() {
     });
   const cleanup = () =>
     run(async () => {
-      let last = { remaining: 0, skippedRealInTestMode: 0 };
-      for (let i = 0; i < 10; i++) {
-        last = await call<{ remaining: number; skippedRealInTestMode: number; removed: number }>(
-          "/api/v1/inbox/labels/cleanup",
-          { method: "POST", body: "{}" },
-        );
-        if (!last.remaining || last.skippedRealInTestMode) break;
+      let totals: CleanupTotals | null = null;
+      for (let i = 0; i < CLEANUP_CALLS_PER_CLICK; i++) {
+        const last = await call<CleanupCall>("/api/v1/inbox/labels/cleanup", { method: "POST", body: "{}" });
+        totals = addCleanupCall(totals, last);
+        if (!shouldCallAgain(last)) break;
       }
-      setView((v) => (v ? { ...v, labelsEnabled: false, labels: { ...v.labels, applied: last.remaining } } : v));
-      setMessage(
-        last.remaining
-          ? `Libellés désactivés. ${last.remaining} message(s) restent à nettoyer : relancez le retrait.`
-          : "Libellés désactivés et retirés de votre messagerie.",
-      );
+      if (!totals) return;
+      const left = totals.remaining;
+      setView((v) => (v ? { ...v, labelsEnabled: false, labels: { ...v.labels, applied: left } } : v));
+      setMessage(cleanupMessage(totals));
     });
   const disabled = busy || !view.canEdit;
   const calendarName = view.calendar.provider ? CALENDAR_NAME[view.calendar.provider] : "votre agenda";
