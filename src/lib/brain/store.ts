@@ -14,6 +14,16 @@ import { matchQuestion } from "./questions";
 export type Ids = { workspaceId: string; tenantId: string };
 const p = (ids: Ids) => [ids.workspaceId, ids.tenantId];
 
+/**
+ * SQL predicate: the conversation of `inbox_messages` row `alias` has not been
+ * erased (« Effacer le contact », or the 24-month purge). Erasure blanks the
+ * thread's previews; a regeneration would write a new draft and store a new
+ * preview naming the contact, so an erased thread is never offered or redrafted.
+ */
+export const threadNotErased = (alias: string) =>
+  `NOT EXISTS (SELECT 1 FROM pipeline_items ei WHERE ei.workspace_id=${alias}.workspace_id AND ei.tenant_id=${alias}.tenant_id
+    AND ei.connected_account_id=${alias}.connected_account_id AND ei.thread_id=${alias}.thread_id AND ei.contact_erased_at IS NOT NULL)`;
+
 /** Same monthly cap as tasks/inbox; records the reservation in brain_usage. */
 export async function reserveBrainBudget(
   db: PoolClient,
