@@ -86,7 +86,7 @@ describe("session API plan gate (402)", () => {
   afterEach(() => vi.unstubAllEnvs());
   it("refuses a regeneration once the trial drafts are used; nothing queued", async () => {
     query.mockImplementation(async (sql: string) =>
-      sql.startsWith("SELECT id,provider,connected_account_id")
+      sql.startsWith("SELECT m.id,m.provider,m.connected_account_id")
         ? { rows: [{ id: "m", provider: "gmail", connected_account_id: "acc", status: "drafted", draft_state: "created" }] }
         : (trialUsed(sql) ?? { rows: [], rowCount: 1 }),
     );

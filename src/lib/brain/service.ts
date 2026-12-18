@@ -17,7 +17,7 @@ import {
   type FactCategory,
 } from "./facts";
 import { questionTokens } from "./questions";
-import { enqueueExtraction, loadFacts, reopenOrphanedQuestions, type Ids } from "./store";
+import { enqueueExtraction, loadFacts, reopenOrphanedQuestions, threadNotErased, type Ids } from "./store";
 import { topicKey } from "./text";
 
 /*
@@ -268,7 +268,8 @@ type AffectedRow = {
 };
 /**
  * Drafts that asked a now-answered question and were not sent yet: "nouvelle
- * info disponible". Regeneration is offered, never automatic.
+ * info disponible". Regeneration is offered, never automatic, and never for a
+ * conversation whose contact was erased.
  */
 export async function draftsWithNewInfo(ctx: Ctx = context(), limit = 10) {
   const rows = (
@@ -284,6 +285,7 @@ export async function draftsWithNewInfo(ctx: Ctx = context(), limit = 10) {
          AND m.status='drafted' AND m.draft_state IN ('created','simulated')
          AND m.drafted_at > now()-interval '14 days'
          AND (o.outcome IS NULL OR o.outcome='pending')
+         AND ${threadNotErased("m")}
        ORDER BY m.id, m.drafted_at DESC LIMIT $3`,
       [...p(ctx), limit],
     )
@@ -366,7 +368,8 @@ export async function requestRegeneration(inboxMessageId: string) {
   const ctx = context();
   const row = (
     await ctx.db.query<{ id: string; provider: "gmail" | "outlook"; connected_account_id: string; status: string; draft_state: string }>(
-      "SELECT id,provider,connected_account_id,status,draft_state FROM inbox_messages WHERE id=$1 AND workspace_id=$2 AND tenant_id=$3",
+      `SELECT m.id,m.provider,m.connected_account_id,m.status,m.draft_state FROM inbox_messages m
+       WHERE m.id=$1 AND m.workspace_id=$2 AND m.tenant_id=$3 AND ${threadNotErased("m")}`,
       [inboxMessageId, ...p(ctx)],
     )
   ).rows[0];
