@@ -87,18 +87,59 @@ function addressList(raw: string) {
     .filter((a): a is string => !!a)
     .slice(0, 50);
 }
+/*
+ * HTML entities of mail bodies, decoded in ONE pass: "&amp;lt;" stays the text
+ * "&lt;" (a sequential replace turned it into "<"). Numeric references
+ * (« l&#039;entreprise », « r&#233;novation ») and the named entities of
+ * French text (« r&eacute;novation », « l&rsquo;offre ») used to reach the
+ * classifier, the drafter and the quote checks undecoded. Unknown names are
+ * left as written. Invisible characters decode to nothing, no-break spaces to
+ * a space (as « &nbsp; » always did).
+ */
+const NAMED_ENTITIES: Record<string, string> = {
+  amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ",
+  agrave: "à", aacute: "á", acirc: "â", atilde: "ã", auml: "ä", aring: "å", aelig: "æ",
+  ccedil: "ç", egrave: "è", eacute: "é", ecirc: "ê", euml: "ë",
+  igrave: "ì", iacute: "í", icirc: "î", iuml: "ï", ntilde: "ñ",
+  ograve: "ò", oacute: "ó", ocirc: "ô", otilde: "õ", ouml: "ö", oslash: "ø", oelig: "œ",
+  ugrave: "ù", uacute: "ú", ucirc: "û", uuml: "ü", yacute: "ý", yuml: "ÿ", szlig: "ß",
+  Agrave: "À", Aacute: "Á", Acirc: "Â", Atilde: "Ã", Auml: "Ä", Aring: "Å", AElig: "Æ",
+  Ccedil: "Ç", Egrave: "È", Eacute: "É", Ecirc: "Ê", Euml: "Ë",
+  Igrave: "Ì", Iacute: "Í", Icirc: "Î", Iuml: "Ï", Ntilde: "Ñ",
+  Ograve: "Ò", Oacute: "Ó", Ocirc: "Ô", Otilde: "Õ", Ouml: "Ö", Oslash: "Ø", OElig: "Œ",
+  Ugrave: "Ù", Uacute: "Ú", Ucirc: "Û", Uuml: "Ü", Yacute: "Ý", Yuml: "Ÿ",
+  euro: "€", pound: "£", cent: "¢", yen: "¥", sect: "§", para: "¶", deg: "°", plusmn: "±",
+  times: "×", divide: "÷", micro: "µ", sup2: "²", sup3: "³", frac12: "½", frac14: "¼", frac34: "¾",
+  laquo: "«", raquo: "»", lsaquo: "‹", rsaquo: "›",
+  lsquo: "‘", rsquo: "’", sbquo: "‚", ldquo: "“", rdquo: "”", bdquo: "„",
+  ndash: "–", mdash: "—", hellip: "…", bull: "•", middot: "·",
+  copy: "©", reg: "®", trade: "™", iexcl: "¡", iquest: "¿", ordf: "ª", ordm: "º",
+  ensp: " ", emsp: " ", thinsp: " ", shy: "", zwj: "", zwnj: "", lrm: "", rlm: "",
+};
+const WINDOWS_1252: Record<number, string> = {
+  0x80: "€", 0x82: "‚", 0x84: "„", 0x85: "…", 0x8c: "Œ", 0x91: "‘", 0x92: "’",
+  0x93: "“", 0x94: "”", 0x95: "•", 0x96: "–", 0x97: "—", 0x99: "™", 0x9c: "œ",
+};
+const INVISIBLE = new Set([0x00ad, 0x200b, 0x200c, 0x200d, 0x200e, 0x200f, 0x2060, 0xfeff]);
+function decodeEntity(entity: string, name: string) {
+  if (name[0] !== "#") return Object.hasOwn(NAMED_ENTITIES, name) ? NAMED_ENTITIES[name] : entity;
+  const code = name[1] === "x" || name[1] === "X" ? parseInt(name.slice(2), 16) : parseInt(name.slice(1), 10);
+  if (!Number.isFinite(code) || code <= 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return "";
+  if (INVISIBLE.has(code)) return "";
+  if (code === 0xa0) return " ";
+  // HTML spec: references 128-159 mean their Windows-1252 character (« &#146; » = ’).
+  if (code >= 0x80 && code < 0xa0) return WINDOWS_1252[code] ?? " ";
+  // Control characters (other than tab / line breaks) are not text.
+  if ((code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d) || code === 0x7f) return " ";
+  return String.fromCodePoint(code);
+}
 function htmlToText(html: string) {
   return html
     .replace(/<(script|style|head)[\s\S]*?<\/\1>/gi, " ")
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(/<\/(p|div|li|tr|h[1-6])>/gi, "\n")
     .replace(/<[^>]+>/g, " ")
-    .replace(/&nbsp;/g, " ")
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
+    .replace(/&(#\d{1,7}|#x[0-9a-f]{1,6}|[a-z][a-z0-9]{1,7});/gi, decodeEntity)
     .replace(/[ \t]+/g, " ")
     .replace(/\n\s*\n+/g, "\n\n")
     .trim();
