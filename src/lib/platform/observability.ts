@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { PHONE_RE } from "@/lib/security/untrusted-text";
 
 /*
  * Error monitoring and structured logs without content.
@@ -23,7 +24,6 @@ const SECRET_KEYS = /\b(?:sk|rk|pk|whsec|sk_live|sk_test|rk_live|rk_test|ak|sbp|
 const JWT = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g;
 const LONG_TOKEN = /\b[A-Za-z0-9_-]{32,}\b/g;
 const URL_QUERY = /(https?:\/\/[^\s?#]+)[?#][^\s]*/g;
-const PHONE = /(?:\+\d{1,3}[\s.-]?)?(?:\(?\d{1,4}\)?[\s.-]){3,6}\d{2,4}/g;
 const KEY_VALUE = /\b(password|passwd|secret|token|api[_-]?key|authorization|cookie|code)=([^\s&]+)/gi;
 
 /** Removes emails, tokens, keys, JWTs, phone numbers and URL queries; truncates. */
@@ -37,7 +37,7 @@ export function scrubText(value: unknown, max = 500): string {
     .replace(KEY_VALUE, "$1=[scrubbed]")
     .replace(EMAIL, "[email]")
     .replace(LONG_TOKEN, "[token]")
-    .replace(PHONE, "[phone]")
+    .replace(PHONE_RE, "[phone]")
     .slice(0, max);
 }
 
