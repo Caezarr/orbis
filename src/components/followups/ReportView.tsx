@@ -32,6 +32,9 @@ function Tile({ label, value, previous, note }: { label: string; value: number |
   );
 }
 
+/** Test-mode drafts are generated but never written: say so wherever they are counted. */
+export const simulatedNote = "Rien n’a été écrit dans votre boîte : Orbis est en mode test.";
+
 export function ReportView({
   report,
   onWeek,
@@ -87,6 +90,14 @@ export function ReportView({
             previous={p.drafts.prepared}
             note={`${r.drafts.inbox} réponses · ${r.drafts.regenerated} refaits · ${r.drafts.followups} relances`}
           />
+          {(r.drafts.simulated ?? 0) > 0 && (
+            <Tile
+              label="brouillons d’essai (mode test)"
+              value={r.drafts.simulated}
+              previous={p.drafts.simulated ?? 0}
+              note={simulatedNote}
+            />
+          )}
         </div>
       </section>
 
