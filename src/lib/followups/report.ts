@@ -12,6 +12,8 @@ export type ReportInput = {
   draftsInbox: number;
   draftsRegenerated: number;
   followupsPrepared: number;
+  /** Test-mode drafts (all three kinds): generated, never written to the mailbox. */
+  draftsSimulated: number;
   outcomes: { sent_as_is: number; sent_edited: number; not_used: number; pending: number };
   questionsAnswered: number;
   factsValidated: number;
@@ -25,7 +27,12 @@ export type ReportInput = {
 export type WeeklyReport = {
   week: { start: string; end: string; monday: string };
   emails: { received: number; classified: number; byClass: Record<string, number> };
-  drafts: { prepared: number; inbox: number; regenerated: number; followups: number };
+  /**
+   * `prepared` and its split count drafts actually written to the mailbox
+   * (`created`). Test-mode drafts (`simulated`, nothing written) are counted
+   * apart in `simulated`, never added to `prepared`.
+   */
+  drafts: { prepared: number; inbox: number; regenerated: number; followups: number; simulated: number };
   outcomes: ReportInput["outcomes"] & { measured: number; asIsRate: number | null };
   questionsAnswered: number;
   factsValidated: number;
@@ -57,6 +64,7 @@ export function computeReport(input: ReportInput, week: { start: Date; end: Date
       inbox: input.draftsInbox,
       regenerated: input.draftsRegenerated,
       followups: input.followupsPrepared,
+      simulated: input.draftsSimulated,
     },
     outcomes: { ...input.outcomes, measured, asIsRate: ratio(input.outcomes.sent_as_is, measured) },
     questionsAnswered: input.questionsAnswered,
@@ -106,18 +114,26 @@ export async function loadReportInput(
         count(*) FILTER (WHERE received_at>=$3 AND received_at<$4 AND classification='supplier')::text AS supplier,
         count(*) FILTER (WHERE received_at>=$3 AND received_at<$4 AND classification='admin')::text AS admin,
         count(*) FILTER (WHERE received_at>=$3 AND received_at<$4 AND classification='noise')::text AS noise,
-        count(*) FILTER (WHERE draft_state IN ('created','simulated') AND drafted_at>=$3 AND drafted_at<$4)::text AS drafts
+        count(*) FILTER (WHERE draft_state='created' AND drafted_at>=$3 AND drafted_at<$4)::text AS drafts,
+        count(*) FILTER (WHERE draft_state='simulated' AND drafted_at>=$3 AND drafted_at<$4)::text AS simulated
        FROM inbox_messages WHERE workspace_id=$1 AND tenant_id=$2 AND (received_at>=$3 OR drafted_at>=$3)`,
       args,
     )
   ).rows[0] ?? {};
+  // Written (`created`) and test-mode (`simulated`) drafts counted apart: a
+  // simulated draft was never put in the mailbox and must not read as one.
+  const split = async (sql: string) => {
+    const row = (await db.query<{ n: string; simulated: string }>(sql, args)).rows[0];
+    return { written: n(row?.n), simulated: n(row?.simulated) };
+  };
+  const draftCounts = "count(*) FILTER (WHERE draft_state='created')::text AS n, count(*) FILTER (WHERE draft_state='simulated')::text AS simulated";
+  const regenerated = await split(
+    `SELECT ${draftCounts} FROM brain_jobs WHERE workspace_id=$1 AND tenant_id=$2 AND kind='regenerate_draft' AND draft_state IN ('created','simulated') AND drafted_at>=$3 AND drafted_at<$4`,
+  );
+  const followups = await split(
+    `SELECT ${draftCounts} FROM followups WHERE workspace_id=$1 AND tenant_id=$2 AND draft_state IN ('created','simulated') AND drafted_at>=$3 AND drafted_at<$4`,
+  );
   const one = async (sql: string) => n((await db.query<{ n: string }>(sql, args)).rows[0]?.n);
-  const regenerated = await one(
-    "SELECT count(*)::text AS n FROM brain_jobs WHERE workspace_id=$1 AND tenant_id=$2 AND kind='regenerate_draft' AND draft_state IN ('created','simulated') AND drafted_at>=$3 AND drafted_at<$4",
-  );
-  const followups = await one(
-    "SELECT count(*)::text AS n FROM followups WHERE workspace_id=$1 AND tenant_id=$2 AND draft_state IN ('created','simulated') AND drafted_at>=$3 AND drafted_at<$4",
-  );
   const outcomes = (
     await db.query<Record<string, string>>(
       `SELECT count(*) FILTER (WHERE outcome='sent_as_is')::text AS sent_as_is, count(*) FILTER (WHERE outcome='sent_edited')::text AS sent_edited,
@@ -156,8 +172,9 @@ export async function loadReportInput(
       noise: n(inbox.noise),
     },
     draftsInbox: n(inbox.drafts),
-    draftsRegenerated: regenerated,
-    followupsPrepared: followups,
+    draftsRegenerated: regenerated.written,
+    followupsPrepared: followups.written,
+    draftsSimulated: n(inbox.simulated) + regenerated.simulated + followups.simulated,
     outcomes: {
       sent_as_is: n(outcomes.sent_as_is),
       sent_edited: n(outcomes.sent_edited),
