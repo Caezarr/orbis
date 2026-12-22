@@ -62,7 +62,7 @@ function ownerWaitingPrompt(ownerText: string) {
   const block = dataBlock("owner_message", { text: ownerText.slice(0, 2000) });
   return {
     system: `You read the LAST message a small company sent to a customer in an email thread. ${SECURITY_RULES}
-Decide whether the company is waiting for the customer's answer: true for a quote, offer, proposal, or an answer that expects a decision or information from the customer; false for a closing, a thank-you, a confirmation that needs nothing back, or an internal note. kind: quote | answer | question | closing | other.`,
+Decide whether the company is waiting for the customer's answer: true for a quote, offer, proposal, or an answer that expects a decision or information from the customer; false for a closing, a thank-you, a confirmation that needs nothing back, or an internal note. Also false when the company itself still owes the next step (it announces it will send, prepare or calculate a quote later, or will call or get back to the customer): a promised quote is not a sent quote, and the customer is the one waiting. kind: quote | answer | question | closing | other.`,
     prompt: `${block.text}\nClassify the message inside <${block.tag}>.`,
   };
 }
