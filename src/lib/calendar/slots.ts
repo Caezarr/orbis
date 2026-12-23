@@ -181,67 +181,121 @@ const DAY_INDEX: Record<string, number> = {
   samedi: 6,
   sam: 6,
 };
-const DAY = "(dimanche|lundi|mardi|mercredi|jeudi|vendredi|samedi|dim|lun|mar|mer|jeu|ven|sam)\\.?";
+// Full day names may be plural (« les samedis »); abbreviations may not
+// (« mars » is a month, not « mar » + s).
+const DAY =
+  "(dimanche|lundi|mardi|mercredi|jeudi|vendredi|samedi|dim|lun|mar|mer|jeu|ven|sam)(?:(?<=[ie])s)?\\.?";
+const DAY_LIST = `${DAY}(?:\\s*(?:,|&|et|ou|au|a|-|–)?\\s*(?:(?:le|les)\\s+)?${DAY})*`;
 const TIME = "(\\d{1,2})\\s*(?:h|:)\\s*(\\d{2})?";
+// Days the statement takes OUT of the working hours: « fermé le samedi »,
+// « sauf le mercredi », « samedi sur rendez-vous ». They are never offered.
+const EXCLUDED_DAYS = new RegExp(
+  `\\b(?:sauf|hors|excepte|except|fermee?s?|fermeture|clos|closed)\\b\\s*(?:(?:tous\\s+)?(?:le|les|l'|on|the)\\s+)?${DAY_LIST}` +
+    `|(?:(?:le|les)\\s+)?${DAY_LIST}\\s*\\(?\\s*(?:uniquement\\s+|seulement\\s+)?sur\\s+(?:rendez[- ]?vous|rdv|demande)`,
+  "g",
+);
+const CLOSING_WORD = /\b(?:fermee?s?|fermeture|clos|closed)\b/;
 function minutesOf(h: string, m?: string) {
   const hh = Number(h);
   const mm = m ? Number(m) : 0;
   if (hh > 23 || mm > 59) return NaN;
   return hh * 60 + mm;
 }
+/** Days named in `text`, day ranges (« lun-ven », « du lundi au samedi ») expanded. */
+function daysIn(text: string) {
+  const days = new Set<number>();
+  let rest = text;
+  for (const m of text.matchAll(new RegExp(`(?:du\\s+)?${DAY}\\s*(?:au|a|-|–)\\s*${DAY}`, "g"))) {
+    const a = DAY_INDEX[m[1]];
+    const b = DAY_INDEX[m[2]];
+    for (let i = a; ; i = (i + 1) % 7) {
+      days.add(i);
+      if (i === b) break;
+    }
+    rest = rest.replace(m[0], " ");
+  }
+  if (/\ben semaine\b|\bjours? ouvr/.test(rest)) [1, 2, 3, 4, 5].forEach((d) => days.add(d));
+  for (const m of rest.matchAll(new RegExp(`\\b${DAY}(?![\\p{L}])`, "gu"))) days.add(DAY_INDEX[m[1]]);
+  return days;
+}
+function rangesIn(text: string) {
+  const ranges: Range[] = [];
+  const times = new RegExp(`(?:de\\s+)?${TIME}\\s*(?:a|-|–|jusqu'?a)\\s*${TIME}`, "g");
+  for (const m of text.matchAll(times)) {
+    const start = minutesOf(m[1], m[2]);
+    const end = minutesOf(m[3], m[4]);
+    if (Number.isFinite(start) && Number.isFinite(end) && end > start) ranges.push([start, end]);
+  }
+  return ranges;
+}
 /**
  * Deterministic parse of hour statements such as « Du lundi au vendredi de 8h
  * à 12h et de 13h30 à 17h », « Lun-ven 08:00-18:00 », « en semaine 9h-18h ».
- * Returns null when nothing usable is found (the caller uses defaults and
- * marks the hours as to be confirmed).
+ * Within a clause, comma-separated parts keep their own days
+ * (« lun-ven 8h-18h, samedi 9h-12h »); a part with days but no hours lends
+ * them to the next part (« lundi, mardi et jeudi de 9h à 12h »), a part with
+ * hours but no days takes the previous days (« lun-ven 8h-12h, 14h-18h »).
+ * Closed / by-appointment days are removed, never offered. Returns null when
+ * nothing usable is found (the caller uses defaults and marks the hours as to
+ * be confirmed).
  */
 export function parseWorkingHours(statements: string[]): WeeklyHours | null {
   const weekly: WeeklyHours = [[], [], [], [], [], [], []];
+  const closedEverywhere = new Set<number>();
   let found = false;
   for (const raw of statements.slice(0, 10)) {
     const text = fold(raw).slice(0, 400);
     // Each clause (split on ";" / newline / ".") may carry its own days.
     for (const clause of text.split(/[;\n]|\.\s/)) {
-      const days = new Set<number>();
-      const range = new RegExp(
-        `(?:du\\s+)?${DAY}\\s*(?:au|a|-|–)\\s*${DAY}`,
-        "g",
-      );
-      let consumed = clause;
-      for (const m of clause.matchAll(range)) {
-        const a = DAY_INDEX[m[1]];
-        const b = DAY_INDEX[m[2]];
-        for (let i = a; ; i = (i + 1) % 7) {
-          days.add(i);
-          if (i === b) break;
+      const assigned: { days: Set<number>; ranges: Range[] }[] = [];
+      const excluded = new Set<number>();
+      let lent = new Set<number>();
+      let previous: Set<number> | null = null;
+      let waiting: Range[] = [];
+      for (const part of clause.split(",")) {
+        let rest = part;
+        let closing = false;
+        for (const m of part.matchAll(EXCLUDED_DAYS)) {
+          daysIn(m[0]).forEach((d) => excluded.add(d));
+          if (CLOSING_WORD.test(m[0])) closing = true;
+          rest = rest.replace(m[0], " ");
         }
-        consumed = consumed.replace(m[0], " ");
+        const days = daysIn(rest);
+        const ranges = rangesIn(rest);
+        // « fermé le lundi de 12h à 14h »: hours of a closure, not opening hours.
+        if (closing && !days.size) continue;
+        if (!ranges.length) {
+          if (!days.size) continue;
+          if (waiting.length) {
+            assigned.push({ days, ranges: waiting });
+            waiting = [];
+            previous = days;
+          } else days.forEach((d) => lent.add(d));
+          continue;
+        }
+        lent.forEach((d) => days.add(d));
+        lent = new Set();
+        if (days.size) {
+          assigned.push({ days, ranges });
+          previous = days;
+        } else if (previous) assigned.push({ days: previous, ranges });
+        else waiting.push(...ranges);
       }
-      if (/\ben semaine\b|\bjours? ouvr/.test(consumed))
-        [1, 2, 3, 4, 5].forEach((d) => days.add(d));
-      for (const m of consumed.matchAll(new RegExp(`\\b${DAY}\\b`, "g")))
-        days.add(DAY_INDEX[m[1]]);
-      const ranges: Range[] = [];
-      const times = new RegExp(
-        `(?:de\\s+)?${TIME}\\s*(?:a|-|–|jusqu'?a)\\s*${TIME}`,
-        "g",
-      );
-      for (const m of clause.matchAll(times)) {
-        const start = minutesOf(m[1], m[2]);
-        const end = minutesOf(m[3], m[4]);
-        if (Number.isFinite(start) && Number.isFinite(end) && end > start)
-          ranges.push([start, end]);
+      if (waiting.length) assigned.push({ days: new Set([1, 2, 3, 4, 5]), ranges: waiting });
+      if (!assigned.length) {
+        // « Fermé le mercredi. » on its own closes that day for every clause.
+        excluded.forEach((d) => closedEverywhere.add(d));
+        continue;
       }
-      if (!ranges.length) continue;
-      const target = days.size ? [...days] : [1, 2, 3, 4, 5];
-      for (const d of target) weekly[d].push(...ranges);
+      for (const { days, ranges } of assigned)
+        for (const d of days) if (!excluded.has(d)) weekly[d].push(...ranges);
       found = true;
     }
   }
   if (!found) return null;
-  // Clamp to the sanity bounds, drop Sunday, merge/sort.
+  // Clamp to the sanity bounds, drop Sunday and closed days, sort.
   return weekly.map((ranges, day) =>
-    day === 0
+    day === 0 || closedEverywhere.has(day)
       ? []
       : ranges
           .map(([a, b]) => [Math.max(a, EARLIEST), Math.min(b, LATEST)] as Range)
