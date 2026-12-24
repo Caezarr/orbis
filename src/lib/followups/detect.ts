@@ -80,6 +80,23 @@ export function nextStatus(
 }
 
 type OwnerMessageKind = "quote" | "question" | "closing" | "ambiguous";
+/*
+ * Wording that asks the customer to act or answer, with or without a "?"
+ * ("Merci de me confirmer la date.", "Dans l'attente de votre retour, bonne
+ * journée."). French mail almost always carries a polite "merci" / "bonne
+ * journée", so such a message must never be read as a closing by code: the
+ * classifier decides. Code still never decides "waiting" on its own.
+ */
+const ASKS_CUSTOMER = new RegExp(
+  [
+    String.raw`\bmerci\s+(?:de|d['’])\s*(?:bien vouloir|avance|(?:me\s+|m['’]|nous\s+|n['’])?(?:confirmer|valider|retourner|renvoyer|envoyer|transmettre|indiquer|préciser|signer|rappeler|communiquer|faire|dire|tenir)\b)`,
+    String.raw`\b(?:pourriez|pouvez|pourrais|peux|voudriez|auriez)[- ](?:vous|tu)\b`,
+    String.raw`\b(?:dites|tenez|faites|indiquez|confirmez|envoyez|transmettez|renvoyez|retournez)[- ]moi\b`,
+    String.raw`\b(?:dans l['’]attente|en attendant votre|en attente de votre|j['’]attends|nous attendons)\b`,
+    String.raw`\b(?:please|let me know|looking forward)\b`,
+  ].join("|"),
+  "i",
+);
 const MONEY = /(?:[€$£]\s?\d|\d[\d\s.,]*\s?(?:€|\$|£|(?:eur|euros?|ht|ttc)\b))/i;
 const QUOTE_WORDS = /\b(devis|offre|proposition|estimation|chiffrage|tarifs?|bon de commande|quote|quotation|estimate|proposal)\b/i;
 const CLOSING = /\b(merci|bonne (journée|soirée|fin de journée|continuation)|à bientôt|c'est noté|c’est noté|bien reçu|parfait|entendu|avec plaisir|thanks|thank you|noted)\b/i;
@@ -92,6 +109,7 @@ export function classifyOwnerMessage(text: string): OwnerMessageKind {
   if (!own.trim()) return "ambiguous";
   if (MONEY.test(own) || QUOTE_WORDS.test(own)) return "quote";
   if (/\?/.test(own)) return "question";
+  if (ASKS_CUSTOMER.test(own)) return "ambiguous";
   if (own.length <= 220 && CLOSING.test(own)) return "closing";
   return "ambiguous";
 }

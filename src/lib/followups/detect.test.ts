@@ -72,6 +72,23 @@ describe("classifyOwnerMessage (code first, model only when ambiguous)", () => {
   it("ignores quoted customer history", () => {
     expect(classifyOwnerMessage("Merci, c'est noté.\n\nLe 1 oct. 2026 à 10:00, Claire a écrit :\n> Quel est votre prix ?")).toBe("closing");
   });
+  it.each([
+    "Pourriez-vous me confirmer vos disponibilités pour la visite. Merci, bonne journée.",
+    "Merci de m'envoyer les photos du mur.",
+    "Merci de me confirmer la date, bonne journée.",
+    "Merci d'avance, bonne journée.",
+    "Bonjour Claire,\nDans l'attente de votre retour sur la date proposée, bonne journée.\nPaul",
+    "Parfait, tenez-moi au courant. Bonne journée",
+    "Thanks, let me know which day suits you.",
+  ])("a polite request to the customer is never read as a closing by code: %s", (text) =>
+    expect(classifyOwnerMessage(text)).toBe("ambiguous"),
+  );
+  it.each([
+    "Merci pour votre retour, bonne journée.",
+    "Merci de votre confiance, à bientôt.",
+    "Merci de m'avoir répondu si vite. Bonne journée",
+    "Parfait, c'est noté. Bonne soirée !",
+  ])("a plain thank-you stays a closing: %s", (text) => expect(classifyOwnerMessage(text)).toBe("closing"));
 });
 
 const ctx = (over: Partial<FollowupContext> = {}): FollowupContext => ({
