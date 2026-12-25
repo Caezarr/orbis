@@ -49,3 +49,27 @@ describe("legal pages disclose the opt-in Orbi labels", () => {
     expect(subprocessors).toContain("libellés Orbi si l’option est activée");
   });
 });
+
+describe("privacy policy states what the 30-day inbox purge really erases", () => {
+  const migration = readFileSync(
+    new URL("../../../migrations/017-retention-citations-slots.sql", import.meta.url),
+    "utf8",
+  );
+
+  it("purges previews, questions, citations and slots, not ids, hashes or classification", () => {
+    const update = /UPDATE public\.inbox_messages SET ([^;]+?) WHERE/.exec(migration)?.[1] ?? "";
+    for (const column of ["subject_preview", "draft_preview", "questions", "citations", "proposed_slots"])
+      expect(update).toContain(column);
+    for (const column of ["message_id", "thread_id", "content_hash", "classification"])
+      expect(update).not.toContain(column);
+  });
+
+  it("no longer says every stored element of a processed e-mail is erased after 30 days", () => {
+    expect(privacy).not.toContain("Ces éléments sont effacés après 30 jours");
+    expect(privacy).toContain(
+      "Les aperçus, les questions, les extraits cités et les créneaux sont effacés après 30 jours",
+    );
+    expect(privacy).toContain("Les identifiants techniques, les empreintes et le classement sont gardés pendant la durée de vie de l’espace");
+    expect(privacy).toContain("Identifiants, empreintes et classement des e-mails traités");
+  });
+});

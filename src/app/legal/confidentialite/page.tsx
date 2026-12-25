@@ -87,7 +87,9 @@ export default function Page() {
           empreintes (hash SHA-256), le classement obtenu, un aperçu de l’objet (120 caractères au plus) et un aperçu du
           brouillon rédigé par Orbis (1 200 caractères au plus), les questions d’Orbi sur ce brouillon, les extraits de
           vos sources cités par le brouillon et, pour une demande de rendez-vous, les créneaux de votre agenda proposés.
-          Ces éléments sont effacés après 30 jours.
+          Les aperçus, les questions, les extraits cités et les créneaux sont effacés après 30 jours. Les identifiants
+          techniques, les empreintes et le classement sont gardés pendant la durée de vie de l’espace, pour ne jamais
+          traiter deux fois le même e-mail ; ils ne contiennent ni le texte de l’e-mail ni l’adresse de l’expéditeur.
         </li>
         <li>Le brouillon complet est créé dans votre boîte mail ; il y reste sous votre contrôle.</li>
       </ul>
