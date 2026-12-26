@@ -110,10 +110,13 @@ describe("runAuthAction", () => {
     const d = deps();
     await runAuthAction("magic-link", { email: "a@b.test", intent: "sign-in" }, d);
     expect(vi.mocked(d.auth.signInWithOtp).mock.calls[0][0].options.shouldCreateUser).toBe(false);
+    expect(d.cookies.orbis_terms_pending).toBeUndefined();
     expect((await runAuthAction("magic-link", { email: "a@b.test", intent: "sign-up" }, d)).status).toBe(400);
     await runAuthAction("magic-link", { email: "a@b.test", intent: "sign-up", acceptTerms: true }, d);
     const last = vi.mocked(d.auth.signInWithOtp).mock.calls.at(-1)![0];
     expect(last.options).toMatchObject({ shouldCreateUser: true, data: { terms_version: TERMS_VERSION } });
+    // Reaches an account an OAuth sign-in opened without CGU: the callback records it.
+    expect(d.cookies.orbis_terms_pending).toBe(TERMS_VERSION);
   });
   it("magic link has its own per-address send limit", async () => {
     expect((await runAuthAction("magic-link", { email: "a@b.test" }, deps({ otpLimiter: deny }))).status).toBe(429);

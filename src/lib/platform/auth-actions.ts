@@ -112,6 +112,10 @@ export async function runAuthAction(action: string, raw: unknown, deps: AuthActi
     if (intent === "sign-up" && acceptTerms !== true) return fail(400, MESSAGES.terms);
     if (!(await deps.otpLimiter.take(address)).allowed) return fail(429, MESSAGES.limited);
     deps.setCookie("orbis_auth_return_to", returnTo, 3600);
+    // An account Supabase already opened through a Google/Microsoft sign-in
+    // click (no CGU on record) is not re-created by this link: the callback
+    // records the acceptance given here, else it would sign that account out.
+    if (intent === "sign-up") deps.setCookie("orbis_terms_pending", TERMS_VERSION, 3600);
     const { error } = await deps.auth.signInWithOtp({
       email: address,
       options: {
