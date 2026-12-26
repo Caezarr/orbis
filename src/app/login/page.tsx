@@ -17,6 +17,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
   const params = await searchParams;
   const returnTo = safeReturnTo(typeof params.returnTo === "string" ? params.returnTo : undefined);
   const failed = params.error === "confirmation";
+  const termsMissing = params.error === "terms";
   const deleted = params.deleted === "1";
   return (
     <main className={styles.page}>
@@ -36,6 +37,12 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
           {failed && (
             <p role="alert" className={styles.message}>
               Le lien a expiré ou a déjà servi, ou il a été ouvert dans un autre navigateur. Demandez-en un nouveau.
+            </p>
+          )}
+          {termsMissing && (
+            <p role="alert" className={styles.message}>
+              Ce compte Google ou Microsoft n’a pas encore de compte Orbis. Créez-le depuis{" "}
+              <Link href="/start">Démarrer</Link>, en acceptant les conditions générales d’utilisation.
             </p>
           )}
           <AuthPanel options={authOptions()} returnTo={returnTo} initialMode="sign-in" />
