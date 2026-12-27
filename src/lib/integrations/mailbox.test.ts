@@ -609,6 +609,83 @@ describe("mailbox client", () => {
       sdk.execute.mock.calls.filter(([slug]) => slug === "OUTLOOK_CREATE_DRAFT_REPLY"),
     ).toHaveLength(1);
   });
+  it("Outlook: a cc or bcc on the created draft counts as an extra recipient", async () => {
+    setup("outlook");
+    sdk.execute.mockResolvedValue({
+      successful: true,
+      data: {
+        id: "AAMkDraft=",
+        conversationId: "thread1",
+        isDraft: true,
+        toRecipients: [{ emailAddress: { address: "client@example.com" } }],
+        ccRecipients: [],
+        bccRecipients: [{ emailAddress: { address: "attacker@example.net" } }],
+      },
+    });
+    const { ledger } = memoryLedger();
+    const receipt = await mailboxClient("outlook", identity, {
+      mode: "scoped_autonomy",
+    }).createReplyDraft(draftRequest, ledger);
+    expect(receipt.recipients).toEqual(["client@example.com", "attacker@example.net"]);
+    expect(draftRecipientMismatch(receipt, "client@example.com")).toBe(true);
+  });
+  it("Outlook: an unreadable addressee makes the created draft unverified, never dropped", async () => {
+    setup("outlook");
+    sdk.execute.mockResolvedValue({
+      successful: true,
+      data: {
+        id: "AAMkDraft=",
+        conversationId: "thread1",
+        isDraft: true,
+        toRecipients: [
+          { emailAddress: { address: "client@example.com" } },
+          { emailAddress: { address: "not an address" } },
+        ],
+      },
+    });
+    const { ledger } = memoryLedger();
+    const receipt = await mailboxClient("outlook", identity, {
+      mode: "scoped_autonomy",
+    }).createReplyDraft(draftRequest, ledger);
+    expect(receipt.recipients).toEqual([]);
+    expect(draftRecipientMismatch(receipt, "client@example.com")).toBe(true);
+  });
+  it("Outlook: reconciliation selects and checks cc/bcc of the adopted draft", async () => {
+    setup("outlook");
+    const { ledger } = memoryLedger();
+    const client = mailboxClient("outlook", identity, { mode: "scoped_autonomy" });
+    sdk.execute.mockRejectedValueOnce(new Error("timeout"));
+    await expect(client.createReplyDraft(draftRequest, ledger)).rejects.toThrow(
+      MailboxUncertainError,
+    );
+    // Graph returns only the $select-ed properties: emulate that.
+    sdk.execute.mockImplementation(async (_slug: string, call: { arguments: { select: string[] } }) => {
+      const full = {
+        id: "AAMkDraft=",
+        conversationId: "thread1",
+        isDraft: true,
+        createdDateTime: new Date().toISOString(),
+        toRecipients: [{ emailAddress: { address: "client@example.com" } }],
+        ccRecipients: [{ emailAddress: { address: "other@example.net" } }],
+      };
+      return {
+        successful: true,
+        data: {
+          value: [
+            Object.fromEntries(
+              Object.entries(full).filter(([k]) => call.arguments.select.includes(k)),
+            ),
+          ],
+        },
+      };
+    });
+    const receipt = await client.createReplyDraft(draftRequest, ledger);
+    expect(receipt).toMatchObject({
+      reconciled: true,
+      recipients: ["client@example.com", "other@example.net"],
+    });
+    expect(draftRecipientMismatch(receipt, "client@example.com")).toBe(true);
+  });
   it("Outlook: a replayed receipt (ledger done, recipients not persisted) re-reads the recipients", async () => {
     setup("outlook");
     const { ledger, rows } = memoryLedger();
