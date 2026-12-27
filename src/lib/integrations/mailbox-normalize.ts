@@ -243,6 +243,27 @@ export function normalizeGmailMessages(data: unknown): MailMessage[] {
 
 const emailOf = (v: unknown) =>
   parseAddress(str(obj(obj(v).emailAddress).address, 320))?.address;
+/**
+ * Every addressee of an Outlook draft as Graph reports it: to, cc AND bcc. The
+ * caller checks that the draft goes to the computed recipient alone, so a cc or
+ * bcc must count. An entry that is not a readable address makes the whole list
+ * `[]` (unverified): dropping it would let `[client, <unreadable>]` pass as
+ * "the client alone".
+ */
+export function outlookDraftAddressees(message: Obj): string[] {
+  const out: string[] = [];
+  for (const field of ["toRecipients", "ccRecipients", "bccRecipients"]) {
+    const list = message[field];
+    if (list === undefined || list === null) continue;
+    if (!Array.isArray(list)) return [];
+    for (const entry of list.slice(0, 51)) {
+      const address = emailOf(entry);
+      if (!address) return [];
+      out.push(address);
+    }
+  }
+  return out;
+}
 export function normalizeOutlookMessages(
   data: unknown,
   options: { includeDrafts?: boolean } = {},

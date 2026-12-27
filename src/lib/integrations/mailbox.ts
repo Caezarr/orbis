@@ -17,6 +17,7 @@ import {
   normalizeGmailMessages,
   messagesArray,
   normalizeOutlookMessages,
+  outlookDraftAddressees,
   parseData,
   type MailMessage,
 } from "./mailbox-normalize";
@@ -227,7 +228,16 @@ export function buildArguments(
       top: 25,
       // isDraft must be selected: normalizeOutlookMessages reads it, and
       // Graph returns only the selected properties.
-      select: ["id", "conversationId", "createdDateTime", "toRecipients", "isDraft"],
+      // cc/bcc too: the recipient check counts every addressee of the draft.
+      select: [
+        "id",
+        "conversationId",
+        "createdDateTime",
+        "toRecipients",
+        "ccRecipients",
+        "bccRecipients",
+        "isDraft",
+      ],
     };
   }
   if (operation === "create_reply_draft") {
@@ -538,11 +548,12 @@ export function mailboxClient(
   async function outlookDraftRecipients(threadId: string, draftId: string) {
     try {
       const data = await read("list_drafts", { threadId });
-      return (
-        normalizeOutlookMessages(data, { includeDrafts: true }).find(
-          (m) => m.id === draftId,
-        )?.to ?? []
-      );
+      const found = normalizeOutlookMessages(data, { includeDrafts: true }).some(
+        (m) => m.id === draftId,
+      )
+        ? messagesArray(data).find((m) => m.id === draftId)
+        : undefined;
+      return found ? outlookDraftAddressees(found) : [];
     } catch (error) {
       if (error instanceof MailboxPolicyError) throw error;
       return [];
@@ -762,10 +773,19 @@ export function mailboxClient(
       // Outlook: what Graph actually addressed. A response we cannot read
       // (no message resource, no recipients) is `[]`: unverified, flagged by
       // the caller, never silently accepted.
+      // Every addressee counts (to, cc, bcc); an unreadable one makes it `[]`.
+      const created =
+        provider === "outlook"
+          ? normalizeOutlookMessages(data, { includeDrafts: true })[0]
+          : undefined;
+      const createdRaw = created
+        ? messagesArray(data).find((m) => m.id === created.id)
+        : undefined;
       const recipients =
         provider === "outlook"
-          ? (normalizeOutlookMessages(data, { includeDrafts: true })[0]?.to ??
-            [])
+          ? createdRaw
+            ? outlookDraftAddressees(createdRaw)
+            : []
           : [payload.recipient];
       const receipt = {
         ...base,
