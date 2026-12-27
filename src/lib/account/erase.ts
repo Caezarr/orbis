@@ -4,14 +4,16 @@ import type { PoolClient } from "pg";
  * Account / workspace deletion (GDPR erasure). Order, all-or-nothing on data:
  *
  *  1. Revoke every Composio connected account of the workspace (broker). A
- *     failure stops here: nothing is erased, the owner can retry.
+ *     failure stops here: no data is erased, the owner can retry (accounts
+ *     deleted before the failure stay deleted).
  *  2. Ask Stripe, per customer of this tenant: expire open Checkout Sessions,
  *     then cancel every subscription that has not ended IMMEDIATELY (not at
  *     period end): the workspace and its data no longer exist, so the service
  *     cannot continue.
  *     No automatic pro-rata refund (owner decision, see launch checklist).
  *     Invoices and the Stripe customer stay at Stripe (its own legal
- *     retention). A failure stops here: nothing is erased.
+ *     retention). A failure stops here: no data is erased, but the
+ *     connections revoked in step 1 stay revoked (the error says so).
  *  3. Hard-delete every row of this tenant in one transaction through the
  *     SECURITY DEFINER `orbis_erase_tenant` (migration 012): owner check in SQL,
  *     deletion scoped to this tenant only, minimal audit row (hashed tenant id,
@@ -66,24 +68,46 @@ export function erasurePreconditions(input: {
   return null;
 }
 
+/**
+ * What already happened when a later step fails. Steps 1 and 2 act on Composio
+ * and Stripe and cannot be rolled back with the database transaction, so the
+ * error must never claim that nothing changed once one of them has acted.
+ */
+export function eraseFailureMessage(
+  step: EraseError["step"],
+  done: { revoked?: number; subscription?: EraseResult["subscription"] } = {},
+): string {
+  const retry = "Vos données sont intactes ; réessayez pour terminer la suppression.";
+  if (step === "connections")
+    // Accounts are deleted one by one: some may be gone before the failure.
+    return `Révocation des connexions interrompue : certaines connexions de messagerie ou d’agenda ont peut-être déjà été retirées. ${retry}`;
+  const revoked = done.revoked
+    ? `Vos connexions de messagerie et d’agenda ont été retirées (${done.revoked}) : Orbi ne lit plus vos boîtes.`
+    : "Aucune connexion de messagerie ou d’agenda n’a été retirée lors de cet essai.";
+  if (step === "subscription")
+    return `${revoked} La résiliation de l’abonnement a échoué : il n’a pas été modifié. ${retry}`;
+  const subscription = done.subscription === "canceled" ? " L’abonnement a été résilié." : "";
+  return `${revoked}${subscription} La suppression des données a échoué. ${retry} Si l’erreur persiste, contactez le support.`;
+}
+
 export async function eraseWorkspace(identity: EraseIdentity, deps: EraseDeps): Promise<EraseResult> {
   let connections: EraseResult["connections"];
   try {
     connections = await deps.revokeConnections(identity.tenantId, identity.workspaceId);
   } catch {
-    throw new EraseError("connections", "Révocation des connexions impossible. Rien n’a été supprimé ; réessayez.");
+    throw new EraseError("connections", eraseFailureMessage("connections"));
   }
   let subscription: EraseResult["subscription"];
   try {
     subscription = await deps.cancelSubscription(identity.tenantId);
   } catch {
-    throw new EraseError("subscription", "Résiliation de l’abonnement impossible. Rien n’a été supprimé ; réessayez.");
+    throw new EraseError("subscription", eraseFailureMessage("subscription", { revoked: connections.revoked }));
   }
   let rows: Record<string, number>;
   try {
     rows = await deps.eraseRows(identity);
   } catch {
-    throw new EraseError("rows", "Suppression des données impossible. Réessayez ou contactez le support.");
+    throw new EraseError("rows", eraseFailureMessage("rows", { revoked: connections.revoked, subscription }));
   }
   return { connections, subscription, rows };
 }

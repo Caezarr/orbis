@@ -6,6 +6,7 @@ import {
   eraseTenantRows,
   eraseWorkspace,
   EraseError,
+  eraseFailureMessage,
   erasurePreconditions,
   type EraseDeps,
 } from "./erase";
@@ -168,6 +169,34 @@ describe("eraseWorkspace", () => {
     expect(error).toBeInstanceOf(EraseError);
     expect(error.step).toBe("subscription");
     expect(d.eraseRows).not.toHaveBeenCalled();
+  });
+  it("never says nothing changed once connections were revoked", async () => {
+    const { d } = deps({ cancelSubscription: async () => Promise.reject(new Error("stripe down")) });
+    const error = await eraseWorkspace(identity, d).catch((e) => e);
+    expect(error.message).not.toMatch(/Rien n’a été supprimé/);
+    expect(error.message).toContain("connexions de messagerie et d’agenda ont été retirées (2)");
+    expect(error.message).toContain("abonnement a échoué : il n’a pas été modifié");
+    expect(error.message).toContain("Vos données sont intactes");
+  });
+  it("reports the revoked connections and the cancelled subscription when the rows step fails", async () => {
+    const { d } = deps({ eraseRows: async () => Promise.reject(new Error("db down")) });
+    const error = await eraseWorkspace(identity, d).catch((e) => e);
+    expect(error).toBeInstanceOf(EraseError);
+    expect(error.step).toBe("rows");
+    expect(error.message).toContain("ont été retirées (2)");
+    expect(error.message).toContain("L’abonnement a été résilié.");
+    expect(error.message).toContain("La suppression des données a échoué.");
+  });
+  it("says a failed revocation may have removed some connections already", async () => {
+    const { d } = deps({ revokeConnections: async () => Promise.reject(new Error("composio down")) });
+    const error = await eraseWorkspace(identity, d).catch((e) => e);
+    expect(error.message).toContain("ont peut-être déjà été retirées");
+    expect(error.message).toContain("Vos données sont intactes");
+  });
+  it("does not claim a revocation or a cancellation that did not happen", () => {
+    const message = eraseFailureMessage("rows", { revoked: 0, subscription: "none" });
+    expect(message).toContain("n’a été retirée lors de cet essai");
+    expect(message).not.toContain("résilié");
   });
   it("calls the definer function with the confirmation token", async () => {
     const db = { query: vi.fn(async () => ({ rows: [{ counts: { workspaces: 1 } }] })) };
