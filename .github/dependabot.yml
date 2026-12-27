@@ -28,6 +28,16 @@ updates:
         update-types:
           - "minor"
           - "patch"
+      # ai and @ai-sdk/* share @ai-sdk/provider-utils: two separate PRs merged
+      # back to back left a duplicated lockfile entry on main (16/12), which
+      # broke every install. One PR keeps the lockfile consistent.
+      ai-sdk:
+        patterns:
+          - "ai"
+          - "@ai-sdk/*"
+        update-types:
+          - "minor"
+          - "patch"
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
