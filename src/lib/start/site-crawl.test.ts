@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PublicFetchError } from "@/lib/runtime/company-site";
-import { crawlSite, parseRobots, pickPages, robotsAllows, sitemapLocs, type Fetcher } from "./site-crawl";
+import { crawlSite, parseRobots, pickPages, robotsAllows, ruleMatches, sitemapLocs, type Fetcher } from "./site-crawl";
 
 const html = (name: string) => readFileSync(new URL(`./__fixtures__/${name}`, import.meta.url), "utf8");
 const ORIGIN = "https://www.martin-plomberie.fr";
@@ -187,6 +187,36 @@ describe("robots, links and sitemap parsing", () => {
     expect(robotsAllows(rules, "/contact")).toBe(true);
     expect(sitemaps).toEqual(["https://x.fr/s.xml"]);
     expect(robotsAllows(parseRobots("User-agent: *\nDisallow:\n").rules, "/a")).toBe(true);
+  });
+  it("matches robots wildcards like RFC 9309 (prefix, *, trailing $, literal specials)", () => {
+    const cases: [string, string, boolean][] = [
+      ["/fish", "/fish", true],
+      ["/fish", "/fish.html", true],
+      ["/fish", "/Fish", false],
+      ["/fish/", "/fish", false],
+      ["/fish*.php", "/fishheads/catfish.php?p=1", true],
+      ["/fish*.php", "/Fish.PHP", false],
+      ["/*.php$", "/filename.php", true],
+      ["/*.php$", "/filename.php?x", false],
+      ["/*.php$", "/folder/filename.php5", false],
+      ["/a**b", "/axxb", true],
+      ["/a.b", "/axb", false],
+      ["/a(b)?", "/a(b)?/c", true],
+      ["/a$b", "/a$b", true],
+      ["*", "/anything", true],
+      ["/x$", "/x", true],
+      ["/x$", "/xy", false],
+    ];
+    for (const [pattern, path, expected] of cases) expect(ruleMatches(pattern, path), `${pattern} ~ ${path}`).toBe(expected);
+  });
+  it("does not hang on a hostile robots.txt pattern (no regex backtracking)", () => {
+    // Before: 8 stars on a 61-char path took ~22 s and blocked the event loop.
+    const pattern = `/${"*a".repeat(40)}$`;
+    const path = `/${"a".repeat(2_000)}b`;
+    const start = performance.now();
+    expect(ruleMatches(pattern, path)).toBe(false);
+    expect(robotsAllows(parseRobots(`User-agent: *\nDisallow: ${pattern}\n`).rules, path)).toBe(true);
+    expect(performance.now() - start).toBeLessThan(500);
   });
   it("picks one page per kind, shallow first, same site only", () => {
     const home = new URL("https://www.x.fr/");
