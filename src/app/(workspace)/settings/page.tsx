@@ -5,6 +5,7 @@ import { TeamSettings } from "@/components/product/TeamSettings";
 import { DigestToggle } from "@/components/settings/DigestToggle";
 import { MailboxSettings } from "@/components/settings/MailboxSettings";
 import { InboxFeatureSettings } from "@/components/account/InboxFeatureSettings";
+import { isOfflineMode } from "@/lib/platform/context";
 import { getRequestStore } from "@/lib/platform/request";
 import { frozenSurfacesEnabled } from "@/lib/product/surfaces";
 import s from "@/components/settings/settings.module.css";
@@ -62,7 +63,7 @@ export default async function Page() {
 
       <section id="equipe" className={s.section} aria-labelledby="equipe-title">
         <h2 id="equipe-title">Équipe</h2>
-        <TeamSettings full={frozenSurfacesEnabled()} />
+        <TeamSettings full={frozenSurfacesEnabled()} canAddMembers={isOfflineMode()} />
       </section>
 
       <section id="compte" className={s.section} aria-label="Vos données">
