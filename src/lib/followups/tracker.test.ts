@@ -182,6 +182,15 @@ describe("follow-up detection and drafting", () => {
     expect(await h2.run()).toMatchObject({ drafted: 1 });
     expect(h2.reserved).toEqual(["followup_classify", "followup_draft"]);
   });
+  it("the owner promised the quote (not sent yet) → the classifier decides, no follow-up chasing the customer", async () => {
+    const promise = ownerMsg("Merci pour les photos. Je vous envoie le devis de 2 400 € HT d'ici vendredi.");
+    const h = harness({ thread: [msg({}), promise], waiting: { awaitingReply: false, kind: "other" } });
+    expect(await h.run()).toMatchObject({ notNeeded: 1, drafted: 0 });
+    expect(h.model.ownerWaiting).toHaveBeenCalledTimes(1);
+    expect(h.reserved).toEqual(["followup_classify"]);
+    expect(h.model.draftFollowup).not.toHaveBeenCalled();
+    expect(h.createReplyDraft).not.toHaveBeenCalled();
+  });
   it("customer replied after the owner → no follow-up", async () => {
     const h = harness({ thread: [...quoteThread, msg({ id: "m2", receivedAt: "2026-10-05T08:00:00.000Z", text: "Je réfléchis." })] });
     expect(await h.run()).toMatchObject({ proposed: 0 });

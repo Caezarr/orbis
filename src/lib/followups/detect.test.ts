@@ -68,7 +68,22 @@ describe("classifyOwnerMessage (code first, model only when ambiguous)", () => {
     ["Pouvez-vous m'envoyer les dimensions ?", "question"],
     ["Merci, bonne journée !", "closing"],
     ["Nous intervenons bien à Lille.", "ambiguous"],
+    ["Je vous envoie ci-joint notre devis.", "quote"],
+    ["Je vous rappelle que notre devis est valable 30 jours.", "quote"],
   ])("%s → %s", (text, kind) => expect(classifyOwnerMessage(text)).toBe(kind));
+  it.each([
+    "Bien reçu, je vous envoie le devis d'ici vendredi.",
+    "Merci, je vous enverrai notre devis après la visite.",
+    "Je vais vous préparer une offre pour 1 200 € environ.",
+    "Nous vous ferons parvenir notre proposition la semaine prochaine.",
+    "J'envoie le devis demain.",
+    "Je vous fais le devis dans la journée, ça vous va ?",
+    "Merci pour les photos, je reviens vers vous avec un chiffrage.",
+    "Je vous rappelle jeudi pour fixer le prix.",
+    "Thanks, I'll send the quote on Monday.",
+  ])("a promise of the owner is never read as a sent quote: %s", (text) =>
+    expect(classifyOwnerMessage(text)).toBe("ambiguous"),
+  );
   it("ignores quoted customer history", () => {
     expect(classifyOwnerMessage("Merci, c'est noté.\n\nLe 1 oct. 2026 à 10:00, Claire a écrit :\n> Quel est votre prix ?")).toBe("closing");
   });

@@ -83,13 +83,42 @@ type OwnerMessageKind = "quote" | "question" | "closing" | "ambiguous";
 const MONEY = /(?:[€$£]\s?\d|\d[\d\s.,]*\s?(?:€|\$|£|(?:eur|euros?|ht|ttc)\b))/i;
 const QUOTE_WORDS = /\b(devis|offre|proposition|estimation|chiffrage|tarifs?|bon de commande|quote|quotation|estimate|proposal)\b/i;
 const CLOSING = /\b(merci|bonne (journée|soirée|fin de journée|continuation)|à bientôt|c'est noté|c’est noté|bien reçu|parfait|entendu|avec plaisir|thanks|thank you|noted)\b/i;
+/*
+ * The owner announces something THEY still owe ("je vous envoie le devis
+ * vendredi", "je reviens vers vous", "I'll send the quote"): the ball is in
+ * the company's court, not the customer's. Such a message mentions a quote or
+ * an amount without having sent it, so the quote/money words alone must not
+ * decide it; the classifier reads it (prompt: a promise is not a wait).
+ */
+const PRONOUN = String.raw`\b(?:(?:je|nous|on)\s+|j['’])(?:vous\s+|te\s+|t['’])?`;
+const DELIVERABLE = String.raw`\b(?:devis|offre|proposition|estimation|chiffrage|tarifs?|prix)\b`;
+const LATER = String.raw`\b(?:demain|d['’]ici|dès que|la semaine prochaine|lundi|mardi|mercredi|jeudi|vendredi|samedi|dans la journée|ce soir|cet après-midi|rapidement|au plus vite|prochainement|sous \d|dans \d)`;
+const SENTENCE = String.raw`[^.!?\n]`;
+const OWNER_PROMISE = new RegExp(
+  [
+    // Future (or "aller" + infinitive) send/prepare with the owner as subject.
+    String.raw`${PRONOUN}(?:(?:vais|allons|va)\s+(?:vous\s+|te\s+)?(?:envoyer|transmettre|faire|préparer|établir|chiffrer)|enverrai|enverrons|enverra|transmettrai|transmettrons|transmettra|ferai|ferons|fera|préparerai|préparerons|préparera|établirai|établirons|chiffrerai|chiffrerons)\b(?=${SENTENCE}*${DELIVERABLE})`,
+    // Present tense used for the future: only with a time marker in the same
+    // sentence ("je vous envoie le devis demain"); "je vous envoie ci-joint
+    // le devis" is a sent quote.
+    String.raw`${PRONOUN}(?:envoie|transmets|fais|prépare|établis|chiffre)\b(?=${SENTENCE}*${DELIVERABLE})(?=${SENTENCE}*${LATER})`,
+    // The owner will call or get back to the customer.
+    String.raw`${PRONOUN}(?:reviens|reviendrai|reviendrons|recontacte|recontacterai|recontacterons|rappelle(?!\s+qu)|rappellerai|rappellerons|tiens au courant|tiendrai au courant|tiendrons au courant)\b`,
+    String.raw`\b(?:I|we)(?:['’]ll|\s+will|\s+am going to|\s+are going to)\s+(?:send|prepare|get back|follow up|call)\b`,
+  ].join("|"),
+  "i",
+);
 /**
  * Does the owner's last message wait for a customer answer? Decided by code
- * when clear; "ambiguous" goes to the cheap classifier.
+ * when clear; "ambiguous" goes to the cheap classifier. A message where the
+ * owner promises something still to come is never decided by code: a promised
+ * quote is not a sent quote, and a follow-up chasing the customer would be
+ * wrong (they are the one waiting).
  */
 export function classifyOwnerMessage(text: string): OwnerMessageKind {
   const own = stripQuoted(text);
   if (!own.trim()) return "ambiguous";
+  if (OWNER_PROMISE.test(own)) return "ambiguous";
   if (MONEY.test(own) || QUOTE_WORDS.test(own)) return "quote";
   if (/\?/.test(own)) return "question";
   if (own.length <= 220 && CLOSING.test(own)) return "closing";
