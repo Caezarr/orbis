@@ -62,7 +62,8 @@ The week runs from Monday 00:00 to the next Monday 00:00, Europe/Paris (DST-safe
 | Figure | Source |
 |---|---|
 | e-mails entrants lus / classés (by class) | `inbox_messages.received_at` (messages Orbi listed) |
-| brouillons préparés | inbox drafts + regenerations (`brain_jobs`) + follow-ups, `draft_state ∈ {created, simulated}`, `drafted_at` |
+| brouillons préparés | inbox drafts + regenerations (`brain_jobs`) + follow-ups actually written to the mailbox, `draft_state = created`, `drafted_at` |
+| brouillons d’essai (mode test) | same three sources, `draft_state = simulated` (generated, never written to the mailbox), shown apart only when non-zero; never added to « brouillons préparés ». Until 21/12 they were summed into it, so a workspace in test mode (the default) read « N brouillons préparés » for drafts that were never in its Drafts folder |
 | envoyés tels quels / modifiés / non utilisés (+ en attente) | level-5 `brain_draft_outcomes.decided_at` |
 | questions répondues | `brain_questions.answered_at` |
 | faits validés | `brain_facts.reviewed_at`, approved/superseded, reviewer set, excluding answers to questions |

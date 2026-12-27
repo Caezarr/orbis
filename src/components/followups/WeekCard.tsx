@@ -22,6 +22,11 @@ export function WeekCardView({ data }: { data: WeekSummary }) {
         <div className={s.tile}>
           <strong>{r.drafts.prepared}</strong>
           <span>brouillons préparés</span>
+          {(r.drafts.simulated ?? 0) > 0 && (
+            <small>
+              + {r.drafts.simulated} d’essai, non écrit{r.drafts.simulated > 1 ? "s" : ""} dans votre boîte (mode test)
+            </small>
+          )}
         </div>
         <div className={s.tile}>
           <strong>{r.outcomes.sent_as_is}</strong>

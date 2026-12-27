@@ -23,6 +23,7 @@ const base: ReportInput = {
   draftsInbox: 12,
   draftsRegenerated: 1,
   followupsPrepared: 3,
+  draftsSimulated: 0,
   outcomes: { sent_as_is: 6, sent_edited: 3, not_used: 1, pending: 2 },
   questionsAnswered: 4,
   factsValidated: 7,
@@ -37,7 +38,7 @@ describe("measured weekly report", () => {
   it("adds only measured counts", () => {
     const r = computeReport(base, week);
     expect(r.emails).toEqual({ received: 40, classified: 40, byClass: base.classified });
-    expect(r.drafts).toEqual({ prepared: 16, inbox: 12, regenerated: 1, followups: 3 });
+    expect(r.drafts).toEqual({ prepared: 16, inbox: 12, regenerated: 1, followups: 3, simulated: 0 });
     expect(r.outcomes).toMatchObject({ measured: 10, asIsRate: 0.6, pending: 2 });
     expect(r.week).toEqual({ start: "2026-09-27T22:00:00.000Z", end: "2026-10-04T22:00:00.000Z", monday: "2026-09-28" });
   });
@@ -57,6 +58,28 @@ describe("measured weekly report", () => {
     expect(r.estimate!.label).toMatch(/^Estimation/);
     // Baseline but nothing sent as-is: still no figure.
     expect(computeReport({ ...base, replyBaselineMinutes: 8, outcomes: { ...base.outcomes, sent_as_is: 0 } }, week).estimate).toBeNull();
+  });
+  it("test-mode drafts are counted apart, never as drafts prepared in the mailbox", () => {
+    const r = computeReport({ ...base, draftsInbox: 0, draftsRegenerated: 0, followupsPrepared: 0, draftsSimulated: 9 }, week);
+    expect(r.drafts).toEqual({ prepared: 0, inbox: 0, regenerated: 0, followups: 0, simulated: 9 });
+  });
+  it("splits written and simulated drafts in each of the three sources", async () => {
+    const query = vi.fn(async (sql: string) => {
+      if (sql.includes("FROM inbox_messages")) return { rows: [{ received: "4", drafts: "2", simulated: "5" }] };
+      if (sql.includes("FROM brain_jobs")) return { rows: [{ n: "1", simulated: "3" }] };
+      if (sql.includes("FROM followups")) return { rows: [{ n: "0", simulated: "2" }] };
+      return { rows: [{ n: "0" }] };
+    });
+    const input = await loadReportInput({ query } as never, { workspaceId: "w", tenantId: "t" }, week, null);
+    expect(input).toMatchObject({ draftsInbox: 2, draftsRegenerated: 1, followupsPrepared: 0, draftsSimulated: 10 });
+    const sqls = (query.mock.calls as unknown as [string][]).map(([s]) => s);
+    for (const table of ["inbox_messages", "brain_jobs", "followups"]) {
+      const sql = sqls.find((s) => s.includes(`FROM ${table}`))!;
+      expect(sql).toContain("draft_state='created'");
+      expect(sql).toContain("draft_state='simulated'");
+      expect(sql).not.toMatch(/FILTER \(WHERE draft_state IN \('created','simulated'\)/);
+    }
+    expect(computeReport(input, week).drafts).toEqual({ prepared: 3, inbox: 2, regenerated: 1, followups: 0, simulated: 10 });
   });
   it("no rate when nothing was measured", () => {
     expect(computeReport({ ...base, outcomes: { sent_as_is: 0, sent_edited: 0, not_used: 0, pending: 3 } }, week).outcomes.asIsRate).toBeNull();
