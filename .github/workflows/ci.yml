@@ -62,12 +62,19 @@ jobs:
       E2E_DEMO_MODEL: ${{ matrix.demo_model }}
     steps:
       - uses: actions/checkout@v7
-      # Starting the stack (image pulls included) is the longest setup step and needs
-      # no node_modules: start it now and collect it after dependencies and Chromium.
+      # Starting the stack is the longest setup step and needs no node_modules: start it
+      # now and collect it after dependencies and Chromium. The CLI pulls its images one
+      # after the other (even the ones excluded with -x), so they are pulled in parallel
+      # first. The list matches supabase CLI 2.122.1; a stale tag only costs the speed-up,
+      # the CLI pulls whatever is missing.
       - name: Start local Supabase in the background
         run: |
-          ( bash scripts/local-stack.sh start > "$RUNNER_TEMP/supabase-start.log" 2>&1
-            echo $? > "$RUNNER_TEMP/supabase-start.status" ) &
+          ( for img in postgres:17.11.0.006 kong:2.8.1 gotrue:v2.197.0 postgrest:v16.5 mailpit:v1.31.3 realtime:v2.147.1 storage-api:v1.84.19; do
+              docker pull -q "public.ecr.aws/supabase/$img" > /dev/null 2>&1 &
+            done
+            wait
+            bash scripts/local-stack.sh start > "$RUNNER_TEMP/supabase-start.log" 2>&1
+            echo $? > "$RUNNER_TEMP/supabase-start.status" ) > /dev/null 2>&1 &
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
