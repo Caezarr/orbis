@@ -48,6 +48,7 @@ import {
   loadActiveFacts,
   reserveBrainBudget,
   saveCandidates,
+  threadNotErased,
   type Ids,
 } from "./store";
 
@@ -399,7 +400,9 @@ async function regenerate(params: {
   const target = await run(async (db) =>
     (
       await db.query<{ id: string; message_id: string; thread_id: string; connected_account_id: string }>(
-        "SELECT id,message_id,thread_id,connected_account_id FROM inbox_messages WHERE id=$1 AND workspace_id=$2 AND tenant_id=$3",
+        // A job queued before « Effacer le contact » must not redraft the erased thread.
+        `SELECT m.id,m.message_id,m.thread_id,m.connected_account_id FROM inbox_messages m
+         WHERE m.id=$1 AND m.workspace_id=$2 AND m.tenant_id=$3 AND ${threadNotErased("m")}`,
         [job.inbox_message_id, ...ids],
       )
     ).rows[0],

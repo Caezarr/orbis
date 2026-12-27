@@ -196,7 +196,7 @@ describe("regeneration (new info available)", () => {
   const msg = { id: "11111111-1111-4111-8111-111111111111", provider: "gmail", connected_account_id: "acc", status: "drafted", draft_state: "created" };
   it("queues a NEW draft job; never deletes the old draft", async () => {
     handler = (sql) =>
-      sql.startsWith("SELECT id,provider,connected_account_id") ? { rows: [msg] } :
+      sql.startsWith("SELECT m.id,m.provider,m.connected_account_id") ? { rows: [msg] } :
       sql.includes("AS pending") ? { rows: [{ n: "0", pending: "0" }] } : undefined;
     const r = await inSession(() => requestRegeneration(msg.id));
     expect(r.notice).toMatch(/L’ancien brouillon reste/);
@@ -205,7 +205,7 @@ describe("regeneration (new info available)", () => {
   });
   it("does not say a simulated draft (mode test) stays in the mailbox", async () => {
     handler = (sql) =>
-      sql.startsWith("SELECT id,provider,connected_account_id") ? { rows: [{ ...msg, draft_state: "simulated" }] } :
+      sql.startsWith("SELECT m.id,m.provider,m.connected_account_id") ? { rows: [{ ...msg, draft_state: "simulated" }] } :
       sql.includes("AS pending") ? { rows: [{ n: "0", pending: "0" }] } : undefined;
     const r = await inSession(() => requestRegeneration(msg.id));
     expect(r.notice).not.toMatch(/reste dans votre boîte/);
@@ -213,13 +213,30 @@ describe("regeneration (new info available)", () => {
   });
   it("refuses while one is pending and after three", async () => {
     handler = (sql) =>
-      sql.startsWith("SELECT id,provider,connected_account_id") ? { rows: [msg] } :
+      sql.startsWith("SELECT m.id,m.provider,m.connected_account_id") ? { rows: [msg] } :
       sql.includes("AS pending") ? { rows: [{ n: "1", pending: "1" }] } : undefined;
     await expect(inSession(() => requestRegeneration(msg.id))).rejects.toMatchObject({ status: 409 });
     handler = (sql) =>
-      sql.startsWith("SELECT id,provider,connected_account_id") ? { rows: [msg] } :
+      sql.startsWith("SELECT m.id,m.provider,m.connected_account_id") ? { rows: [msg] } :
       sql.includes("AS pending") ? { rows: [{ n: "3", pending: "0" }] } : undefined;
     await expect(inSession(() => requestRegeneration(msg.id))).rejects.toMatchObject({ status: 409 });
+  });
+  it("never offers nor queues a regeneration for an erased conversation (« Effacer le contact »)", async () => {
+    // The erasure predicate is in the SQL: an erased thread's message is not returned.
+    handler = (sql) =>
+      sql.startsWith("SELECT m.id,m.provider,m.connected_account_id") ? { rows: [] } :
+      sql.includes("FROM brain_question_messages") ? { rows: [] } : undefined;
+    await expect(inSession(() => requestRegeneration(msg.id))).rejects.toMatchObject({ status: 404 });
+    expect(sqls().some((s) => s.startsWith("INSERT INTO brain_jobs"))).toBe(false);
+    await inSession(() => draftsWithNewInfo());
+    for (const sql of [
+      sqls().find((s) => s.startsWith("SELECT m.id,m.provider,m.connected_account_id"))!,
+      sqls().find((s) => s.includes("FROM brain_question_messages"))!,
+    ]) {
+      expect(sql).toContain("NOT EXISTS (SELECT 1 FROM pipeline_items ei");
+      expect(sql).toContain("ei.connected_account_id=m.connected_account_id AND ei.thread_id=m.thread_id");
+      expect(sql).toContain("ei.contact_erased_at IS NOT NULL");
+    }
   });
   it("exposes the regenerated draft's reviewer flags (strings only), scoped to the session tenant", async () => {
     handler = (sql) =>
