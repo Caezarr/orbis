@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { normalizeGmailMessages, parseAddress } from "./mailbox-normalize";
+import {
+  normalizeGmailMessages,
+  outlookDraftAddressees,
+  parseAddress,
+} from "./mailbox-normalize";
 
 describe("parseAddress", () => {
   it("keeps ordinary forms", () => {
@@ -36,5 +40,35 @@ describe("normalizeGmailMessages sender", () => {
       messages: [{ ...base, sender: "c@x.fr", payload: { headers: [{ name: "Reply-To", value: '"c@x.fr" <other@evil.test>' }] } }],
     });
     expect(m.replyTo).toEqual(["other@evil.test"]);
+  });
+});
+
+describe("outlookDraftAddressees", () => {
+  const a = (address: unknown) => ({ emailAddress: { address } });
+  it("lists to, cc and bcc, lowercased", () => {
+    expect(
+      outlookDraftAddressees({
+        toRecipients: [a("Client@Example.com")],
+        ccRecipients: [a("cc@example.net")],
+        bccRecipients: [a("bcc@example.org")],
+      }),
+    ).toEqual(["client@example.com", "cc@example.net", "bcc@example.org"]);
+  });
+  it("missing or empty fields add nothing", () => {
+    expect(
+      outlookDraftAddressees({ toRecipients: [a("client@example.com")], ccRecipients: [] }),
+    ).toEqual(["client@example.com"]);
+    expect(outlookDraftAddressees({})).toEqual([]);
+  });
+  it("any unreadable entry or malformed field makes the list unverified ([])", () => {
+    expect(
+      outlookDraftAddressees({ toRecipients: [a("client@example.com"), a("nope")] }),
+    ).toEqual([]);
+    expect(
+      outlookDraftAddressees({ toRecipients: [a("client@example.com")], ccRecipients: [{}] }),
+    ).toEqual([]);
+    expect(
+      outlookDraftAddressees({ toRecipients: [a("client@example.com")], bccRecipients: "x@y.fr" }),
+    ).toEqual([]);
   });
 });
