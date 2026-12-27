@@ -63,14 +63,20 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       # Starting the stack is the longest setup step and needs no node_modules: start it
-      # now and collect it after dependencies and Chromium. The CLI pulls its images one
-      # after the other (even the ones excluded with -x), so they are pulled in parallel
-      # first. The list matches supabase CLI 2.122.1; a stale tag only costs the speed-up,
-      # the CLI pulls whatever is missing.
+      # now and collect it after dependencies and Chromium. The CLI pulls every image one
+      # after the other, even the services excluded with -x (realtime, storage-api: never
+      # started, ~40 s of download). So the five services we run are pulled in parallel and
+      # the two excluded ones get a tiny placeholder tag, which the CLI treats as present.
+      # The tags match supabase CLI 2.122.1; a stale tag only costs the speed-up (the CLI
+      # pulls whatever is missing).
       - name: Start local Supabase in the background
         run: |
-          ( for img in postgres:17.11.0.006 kong:2.8.1 gotrue:v2.197.0 postgrest:v16.5 mailpit:v1.31.3 realtime:v2.147.1 storage-api:v1.84.19; do
+          ( for img in postgres:17.11.0.006 kong:2.8.1 gotrue:v2.197.0 postgrest:v16.5 mailpit:v1.31.3; do
               docker pull -q "public.ecr.aws/supabase/$img" > /dev/null 2>&1 &
+            done
+            docker pull -q public.ecr.aws/docker/library/busybox:1 > /dev/null 2>&1
+            for img in realtime:v2.147.1 storage-api:v1.84.19; do
+              docker tag public.ecr.aws/docker/library/busybox:1 "public.ecr.aws/supabase/$img"
             done
             wait
             bash scripts/local-stack.sh start > "$RUNNER_TEMP/supabase-start.log" 2>&1
