@@ -41,13 +41,40 @@ jobs:
       - run: pnpm knip
       - run: pnpm test
 
-  e2e:
+  # The two Playwright passes are independent (each resets the demo data first),
+  # so they run as two parallel shards, each on its own local stack.
+  e2e-run:
+    name: e2e (${{ matrix.name }})
     runs-on: ubuntu-24.04 # Playwright has no chromium build for ubuntu-26.04 yet
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: no model configured (honest no-model state)
+            id: no-model
+            demo_model: ""
+          - name: local demo model (step 4 drafts, test mode)
+            id: demo-model
+            demo_model: "1"
     env:
       CI: "true"
+      E2E_DEMO_MODEL: ${{ matrix.demo_model }}
     steps:
       - uses: actions/checkout@v7
+      # Starting the stack is the longest setup step and needs no node_modules: start it
+      # now and collect it after dependencies and Chromium. The CLI pulls its images one
+      # after the other (even the ones excluded with -x), so they are pulled in parallel
+      # first. The list matches supabase CLI 2.122.1; a stale tag only costs the speed-up,
+      # the CLI pulls whatever is missing.
+      - name: Start local Supabase in the background
+        run: |
+          ( for img in postgres:17.11.0.006 kong:2.8.1 gotrue:v2.197.0 postgrest:v16.5 mailpit:v1.31.3 realtime:v2.147.1 storage-api:v1.84.19; do
+              docker pull -q "public.ecr.aws/supabase/$img" > /dev/null 2>&1 &
+            done
+            wait
+            bash scripts/local-stack.sh start > "$RUNNER_TEMP/supabase-start.log" 2>&1
+            echo $? > "$RUNNER_TEMP/supabase-start.status" ) > /dev/null 2>&1 &
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
@@ -56,26 +83,38 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Install Chromium for Playwright
         run: pnpm exec playwright install --with-deps chromium
-      - name: Start local Supabase, create the runtime role, migrate
-        run: pnpm local:up
+      - name: Wait for local Supabase, then migrate
+        run: |
+          for _ in $(seq 300); do [ -f "$RUNNER_TEMP/supabase-start.status" ] && break; sleep 1; done
+          [ -f "$RUNNER_TEMP/supabase-start.status" ] || { echo "supabase start timed out" >&2; cat "$RUNNER_TEMP/supabase-start.log" >&2; exit 1; }
+          cat "$RUNNER_TEMP/supabase-start.log"
+          [ "$(cat "$RUNNER_TEMP/supabase-start.status")" = "0" ] || { echo "supabase start failed" >&2; exit 1; }
+          pnpm local:migrate
       - name: Write .env.local from the local stack
         run: pnpm -s local:env > .env.local
-      - name: E2E, no model configured (honest no-model state)
+      - name: E2E (${{ matrix.name }})
         run: |
           pnpm demo:reset
           pnpm test:e2e
-      - name: E2E, local demo model (step 4 drafts, test mode)
-        run: |
-          pnpm demo:reset
-          E2E_DEMO_MODEL=1 pnpm test:e2e
       - name: Keep traces and screenshots
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: e2e-test-results
+          name: e2e-test-results-${{ matrix.id }}
           path: test-results/
           retention-days: 7
           if-no-files-found: ignore
       - name: Stop local Supabase
         if: always()
         run: pnpm local:down
+
+  # Keeps the single `e2e` check name: green only when every shard is green.
+  e2e:
+    needs: e2e-run
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          echo "e2e shards: ${{ needs.e2e-run.result }}"
+          [ "${{ needs.e2e-run.result }}" = "success" ]

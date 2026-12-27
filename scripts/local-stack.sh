@@ -4,6 +4,8 @@
 # without BYPASSRLS (same shape as production, see docs/product/launch-hardening.md).
 #
 #   pnpm local:up      start Supabase, create the runtime role, migrate
+#                      (CI runs the two halves apart: `start` needs no node_modules,
+#                      so it can run while dependencies and Chromium install)
 #   pnpm local:env     print the .env.local block to paste
 #   pnpm local:down    stop containers (data kept)
 #
@@ -17,7 +19,7 @@ APP_ROLE="orbis_app"
 APP_PASSWORD="orbis_app_local"
 APP_URL="postgresql://${APP_ROLE}:${APP_PASSWORD}@127.0.0.1:54322/postgres"
 
-up() {
+start() {
   $SUPABASE start -x studio,imgproxy,edge-runtime,logflare,vector,realtime,storage-api,postgres-meta,supavisor
   docker exec -i supabase_db_orbis psql -v ON_ERROR_STOP=1 -U postgres -d postgres <<SQL
 DO \$\$ BEGIN
@@ -26,9 +28,17 @@ DO \$\$ BEGIN
   END IF;
 END \$\$;
 SQL
+}
+
+migrate() {
   MIGRATION_DATABASE_URL="$OWNER_URL" DATABASE_APP_ROLE="$APP_ROLE" node --import tsx scripts/migrate.ts
   echo
   echo "Local stack ready. Run: pnpm local:env, paste into .env.local, then pnpm dev."
+}
+
+up() {
+  start
+  migrate
 }
 
 env_block() {
@@ -65,7 +75,9 @@ ENV
 
 case "${1:-up}" in
   up) up ;;
+  start) start ;;
+  migrate) migrate ;;
   env) env_block ;;
   down) $SUPABASE stop ;;
-  *) echo "usage: $0 up|env|down" >&2; exit 1 ;;
+  *) echo "usage: $0 up|start|migrate|env|down" >&2; exit 1 ;;
 esac
