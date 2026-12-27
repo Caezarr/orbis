@@ -91,7 +91,8 @@ jobs:
         run: pnpm exec playwright install --with-deps chromium
       - name: Wait for local Supabase, then migrate
         run: |
-          while [ ! -f "$RUNNER_TEMP/supabase-start.status" ]; do sleep 1; done
+          for _ in $(seq 300); do [ -f "$RUNNER_TEMP/supabase-start.status" ] && break; sleep 1; done
+          [ -f "$RUNNER_TEMP/supabase-start.status" ] || { echo "supabase start timed out" >&2; cat "$RUNNER_TEMP/supabase-start.log" >&2; exit 1; }
           cat "$RUNNER_TEMP/supabase-start.log"
           [ "$(cat "$RUNNER_TEMP/supabase-start.status")" = "0" ] || { echo "supabase start failed" >&2; exit 1; }
           pnpm local:migrate
