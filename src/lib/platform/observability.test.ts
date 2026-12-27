@@ -10,9 +10,9 @@ describe("scrubText", () => {
     const raw =
       "Failed for claire.martin@client.fr (ＡＢ＠evil.test) token=abc123def456 Bearer sk_live_51Habcdefghijklmnop " +
       "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U " +
-      "call 06 12 34 56 78 https://app.orbis.test/api/auth/callback?code=secretcode123 whsec_abcdefghijklmn";
+      "call 06 12 34 56 78 or 0698765432 or +33611223344 https://app.orbis.test/api/auth/callback?code=secretcode123 whsec_abcdefghijklmn";
     const out = scrubText(raw);
-    for (const leak of ["claire", "evil.test", "abc123def456", "sk_live", "eyJ", "06 12", "secretcode123", "whsec_"])
+    for (const leak of ["claire", "evil.test", "abc123def456", "sk_live", "eyJ", "06 12", "98765432", "11223344", "secretcode123", "whsec_"])
       expect(out).not.toContain(leak);
     expect(out).toContain("https://app.orbis.test/api/auth/callback?[scrubbed]");
   });
