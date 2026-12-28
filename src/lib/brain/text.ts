@@ -5,7 +5,7 @@
  *  - verifyQuote(): a model-proposed quote must be an exact substring.
  *  - redactThirdParty(): remove customer names / emails / phones before storage.
  */
-import { PHONE_RE } from "@/lib/security/untrusted-text";
+import { isKnownPhone, PHONE_RE, phoneKeys } from "@/lib/security/untrusted-text";
 
 /** Lowercase, accent-folded, whitespace-collapsed. */
 export function fold(text: string) {
@@ -92,8 +92,6 @@ function nameTokens(thirdParties: readonly string[]) {
   return tokens;
 }
 
-const lastNineDigits = (s: string) => s.replace(/\D/g, "").slice(-9);
-
 /**
  * Replace third-party personal data with neutral markers. Applied to every
  * quote, statement and question label before storage. Conservative: may also
@@ -104,16 +102,14 @@ export function redactThirdParty(text: string, ctx: RedactionContext = {}) {
   // Each phone of the trusted text, compared number by number (last 9 digits,
   // so "+33 6…" and "06…" match): never one string of every digit of the
   // profile, where a customer's number could hide across prices or postcodes.
-  const trustedPhones = new Set(
-    [...(ctx.trustedText ?? "").matchAll(PHONE_RE)].map((m) => lastNineDigits(m[0])),
-  );
+  const trustedPhones = phoneKeys(ctx.trustedText ?? "");
   let out = text.replace(EMAIL, (m) =>
     owners.has(m.toLowerCase()) ? m : "[e-mail]",
   );
   // Separated ("06 12 34 56 78") and compact ("0612345678", "+33612345678").
   out = out.replace(PHONE_RE, (m) => {
     if (m.replace(/\D/g, "").length < 8) return m;
-    return trustedPhones.has(lastNineDigits(m)) ? m : "[téléphone]";
+    return isKnownPhone(m, trustedPhones) ? m : "[téléphone]";
   });
   out = out.replace(TITLE_NAME, "[client]");
   out = out.replace(GREETING_NAME, (_m, greeting: string) => `${greeting} [client]`);
