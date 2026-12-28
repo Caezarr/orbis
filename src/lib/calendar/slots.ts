@@ -186,7 +186,9 @@ const DAY_INDEX: Record<string, number> = {
 // publics » names no Tuesday. Applied to folded text (no accents).
 const DAY =
   "(?<![a-z])(dimanche|lundi|mardi|mercredi|jeudi|vendredi|samedi|dim|lun|mar|mer|jeu|ven|sam)(?:(?<=[ie])s)?(?![a-z])\\.?";
-const DAY_LIST = `${DAY}(?:\\s*(?:,|&|et|ou|au|a|-|–)?\\s*(?:(?:le|les)\\s+)?${DAY})*`;
+// One way only to read the spaces between two days: with an optional separator
+// between two `\s*`, a long list of days took exponential time.
+const DAY_LIST = `${DAY}(?:\\s*(?:(?:,|&|et|ou|au|a|-|–)\\s*)?(?:(?:le|les)\\s+)?${DAY})*`;
 const TIME = "(\\d{1,2})\\s*(?:h|:)\\s*(\\d{2})?";
 // Days the statement takes OUT of the working hours: « fermé le samedi »,
 // « sauf le mercredi », « pas d'intervention le mercredi », « samedi : fermé »,
@@ -194,7 +196,7 @@ const TIME = "(\\d{1,2})\\s*(?:h|:)\\s*(\\d{2})?";
 // must end there: « vendredi fermé à 17h », « du lundi au samedi fermé le
 // dimanche » do not close the days before the word.
 const CLOSED = "(?:fermee?s?|fermeture|clos|closed)";
-const NOT_OPEN = "(?:pas|aucune?|jamais)\\s+(?:(?:de\\s+|d['’]\\s*)?(?!fermeture)[a-z]+\\s+){0,2}?";
+const NOT_OPEN = "(?:pas|aucune?|jamais)\\s+(?:(?:de\\s+|d['’]\\s*)?(?!ferme|pause|coupure|interruption)[a-z-]+\\s+){0,2}?";
 const EXCLUDED_DAYS = new RegExp(
   `\\b(?:(?:sauf|hors|excepte|except|(?<!pas de |aucune |sans )${CLOSED})\\b\\s*|${NOT_OPEN})(?:(?:tous\\s+)?(?:le|les|l'|du|on|the)\\s+)?${DAY_LIST}` +
     `|(?:(?:le|les)\\s+)?${DAY_LIST}\\s*(?:\\(?\\s*(?:uniquement\\s+|seulement\\s+)?sur\\s+(?:rendez[- ]?vous|rdv|demande)` +
@@ -202,8 +204,74 @@ const EXCLUDED_DAYS = new RegExp(
   "g",
 );
 const CLOSING_WORD = new RegExp(`\\b${CLOSED}\\b`);
-/** A comma part made of days only: « le mardi et le dimanche ». */
-const ONLY_DAYS = new RegExp(`^\\s*(?:(?:et|ou)\\s+)?(?:(?:le|les|du)\\s+)?${DAY_LIST}\\s*[).]?\\s*$`);
+// Hours a statement takes out of a day that stays open: « fermé le mercredi
+// après-midi », « fermé de 12h à 14h », « vendredi fermé à 17h », « pause
+// déjeuner 12h-14h ». Only that window is removed.
+const HALF = "(?:(?:le|la|les)\\s+|l['’]\\s*)?(?:matins?|matinees?|apres[- ]?midis?|midis?)(?![a-z])";
+const LOOSE_TIME = "(?:\\d{1,2}(?:\\s*(?:h|:)(?:\\s*\\d{2})?)?|midi)";
+const CLOSED_RANGE = `(?:(?:de|entre)\\s+)?${LOOSE_TIME}\\s*(?:a|-|–|et|jusqu['’]?a)\\s*(?:\\d{1,2}\\s*(?:h|:)(?:\\s*\\d{2})?|deux(?![a-z]))`;
+const FROM_OR_UNTIL = "(?:a partir de|des|apres|avant|jusqu['’]?a|a)\\s+\\d{1,2}\\s*(?:h|:)(?:\\s*\\d{2})?";
+const WINDOW = `(?:${CLOSED_RANGE}(?:\\s*(?:et|puis)\\s+${CLOSED_RANGE})*|${FROM_OR_UNTIL}|${HALF})`;
+const PAUSE = "(?:pause|coupure|interruption)(?:\\s+(?:dejeuner|meridienne|de midi))?";
+const CLOSED_HOURS = new RegExp(
+  `(?:(?<before>${DAY_LIST})\\s*[:(–-]?\\s*(?:(?:est|sont)\\s+)?)?` +
+    `(?<head>(?<!pas |pas de |aucune |sans )(?<![a-z])(?:sauf|hors|excepte|except|${CLOSED}|${PAUSE})(?![a-z])|(?<![a-z])${NOT_OPEN})\\s*[:(]?\\s*` +
+    `(?:(?:(?:tous\\s+)?(?:le|les|du)\\s+)?(?<own>${DAY_LIST})\\s*)?(?<window>${WINDOW})` +
+    `(?:\\s+(?:le|les|du)\\s+(?<after>${DAY_LIST}))?`,
+  "g",
+);
+// « mercredi après-midi : fermé », « samedi matin sur rendez-vous ».
+const HALF_DAY_CLOSED = new RegExp(
+  `(?:(?:le|les)\\s+)?(?<own>${DAY_LIST})\\s*(?<window>${HALF})\\s*(?:\\(?\\s*(?:uniquement\\s+|seulement\\s+)?sur\\s+(?:rendez[- ]?vous|rdv|demande)` +
+    `|[:(–-]?\\s*(?:(?:est|sont)\\s+)?${CLOSED}(?=\\s*(?:$|[).!]|et\\b)))`,
+  "g",
+);
+/** A closure that goes on: « …, le mardi et le dimanche », « … et le samedi matin ». */
+const MORE_CLOSED = new RegExp(
+  `^\\s*(?:(?:et|ou|&)\\s+)?(?:(?:le|les|du)\\s+)?(?<own>${DAY_LIST})(?:\\s*(?<window>${HALF}))?\\s*[).]?\\s*$`,
+);
+const LAST_DAY_APART = new RegExp(`(?:,|&|\\bet|\\bou)\\s*(?:le|les)\\s+${DAY}\\s*$`);
+const NOON = 12 * 60;
+const DAY_END = 24 * 60;
+/** Minutes closed by a WINDOW text. « le midi » is read as 12h-14h. */
+function closedWindows(window: string): Range[] {
+  if (/apres[- ]?midi/.test(window)) return [[NOON, DAY_END]];
+  if (/matin/.test(window)) return [[0, NOON]];
+  const text = window.replace(/\bdeux\b/, "14h");
+  const time = "(\\d{1,2}|midi)\\s*(?:(?:h|:)\\s*(\\d{2})?)?";
+  const at = (h: string, m?: string) => minutesOf(h === "midi" ? "12" : h, m);
+  const out: Range[] = [];
+  for (const m of text.matchAll(new RegExp(`${time}\\s*(?:a|-|–|et|jusqu['’]?a)\\s*${time}`, "g"))) {
+    const [start, end] = [at(m[1], m[2]), at(m[3], m[4])];
+    if (!Number.isFinite(start) || !Number.isFinite(end)) continue;
+    // « fermé de 18h à 8h » runs over midnight.
+    if (end > start) out.push([start, end]);
+    else out.push([start, DAY_END], [0, end]);
+  }
+  if (out.length) return out;
+  const one = new RegExp(time).exec(text);
+  if (!one) return [];
+  if (one[1] === "midi") return [[NOON, 14 * 60]];
+  const t = at(one[1], one[2]);
+  if (!Number.isFinite(t)) return [];
+  return /^(?:avant|jusqu)/.test(text) ? [[0, t]] : [[t, DAY_END]];
+}
+/**
+ * Days of a closure with a half day. « le samedi et le mercredi après-midi »:
+ * the half day belongs to the last day, the others are closed all day;
+ * « mercredi et samedi après-midi » closes both afternoons.
+ */
+function halfDays(list: string) {
+  const last = LAST_DAY_APART.exec(list);
+  return last ? { whole: daysIn(list.slice(0, last.index)), partial: daysIn(last[0]) } : { whole: new Set<number>(), partial: daysIn(list) };
+}
+function without(ranges: Range[], closed: Range[]) {
+  return closed.reduce<Range[]>(
+    (open, [from, to]) =>
+      open.flatMap(([a, b]): Range[] => (to <= a || from >= b ? [[a, b]] : [[a, Math.min(b, from)], [Math.max(a, to), b]])).filter(([a, b]) => b > a),
+    ranges,
+  );
+}
 function minutesOf(h: string, m?: string) {
   const hh = Number(h);
   const mm = m ? Number(m) : 0;
@@ -246,13 +314,16 @@ function rangesIn(text: string) {
  * hours but no days takes the previous days (« lun-ven 8h-12h, 14h-18h »).
  * Closed / by-appointment days are removed, never offered, including a list
  * that goes on after a comma (« fermé le lundi, le mardi et le dimanche »),
- * unless hours follow in the clause. Returns null when
+ * unless hours follow in the clause. A closure that names hours or a half day
+ * removes only those: on its days everywhere, or without a day on the hours of
+ * its clause (« lun-ven 8h-18h, fermé de 12h à 14h »). Returns null when
  * nothing usable is found (the caller uses defaults and marks the hours as to
  * be confirmed).
  */
 export function parseWorkingHours(statements: string[]): WeeklyHours | null {
   const weekly: WeeklyHours = [[], [], [], [], [], [], []];
   const closedEverywhere = new Set<number>();
+  const cuts: Range[][] = [[], [], [], [], [], [], []];
   let found = false;
   for (const raw of statements.slice(0, 10)) {
     const text = fold(raw).slice(0, 400);
@@ -264,19 +335,58 @@ export function parseWorkingHours(statements: string[]): WeeklyHours | null {
       let previous: Set<number> | null = null;
       let waiting: Range[] = [];
       let closedList = false;
+      /** Closed hours without a day. */
+      const clauseCuts: Range[] = [];
+      const cut = (days: Iterable<number>, window: string) => {
+        for (const d of days) cuts[d].push(...closedWindows(window));
+      };
+      const closeHalf = (list: string, window: string) => {
+        const { whole, partial } = halfDays(list);
+        whole.forEach((d) => excluded.add(d));
+        cut(partial, window);
+      };
+      const closeMore = (text: string) => {
+        const more = MORE_CLOSED.exec(text)?.groups;
+        if (!more) return false;
+        if (more.window) closeHalf(more.own, more.window);
+        else daysIn(more.own).forEach((d) => excluded.add(d));
+        return true;
+      };
       const parts = clause.split(",");
       for (const [i, part] of parts.entries()) {
-        if (closedList && ONLY_DAYS.test(part) && !parts.slice(i).some((p) => rangesIn(p).length)) {
-          daysIn(part).forEach((d) => excluded.add(d));
-          continue;
-        }
+        if (closedList && !parts.slice(i).some((p) => rangesIn(p).length) && closeMore(part)) continue;
         closedList = false;
         let rest = part;
         let closing = false;
-        for (const m of part.matchAll(EXCLUDED_DAYS)) {
+        for (const m of part.matchAll(HALF_DAY_CLOSED)) {
+          closeHalf(m.groups!.own, m.groups!.window);
+          rest = rest.replace(m[0], " ");
+        }
+        const beforeHours = rest;
+        for (const m of beforeHours.matchAll(CLOSED_HOURS)) {
+          const { before, head, own, window, after } = m.groups!;
+          const half = new RegExp(`^${HALF}$`).test(window);
+          if (/^(?:sauf|hors|except)/.test(head)) {
+            // « sauf mercredi 8h-12h » gives Wednesday's hours, « fermé le
+            // mercredi sauf le matin » opens the morning: not closed hours.
+            if ((own && !half) || CLOSING_WORD.test(beforeHours.slice(0, m.index))) continue;
+          }
+          const named = own ?? after ?? before;
+          if (own && half) closeHalf(own, window);
+          else if (named) cut(daysIn(named), window);
+          else if (/matin|apres[- ]?midi/.test(window) && previous) cut(previous, window);
+          else clauseCuts.push(...closedWindows(window));
+          const tail = beforeHours.slice(m.index + m[0].length);
+          // The days before the word still carry the part's opening hours.
+          if (/^\s*(?:et|ou|&)(?![a-z])/.test(tail) && closeMore(tail)) rest = rest.replace(m[0] + tail, before ?? " ");
+          else rest = rest.replace(m[0], before ? `${before} ` : " ");
+          closedList = !!own && !tail.trim();
+        }
+        const beforeDays = rest;
+        for (const m of beforeDays.matchAll(EXCLUDED_DAYS)) {
           daysIn(m[0]).forEach((d) => excluded.add(d));
           if (CLOSING_WORD.test(m[0])) closing = true;
-          closedList = /^(?:sauf|hors|except|ferme|clos|pas|aucun|jamais)/.test(m[0]) && !part.slice(m.index + m[0].length).trim();
+          closedList = /^(?:sauf|hors|except|ferme|clos|pas|aucun|jamais)/.test(m[0]) && !beforeDays.slice(m.index + m[0].length).trim();
           rest = rest.replace(m[0], " ");
         }
         const days = daysIn(rest);
@@ -304,10 +414,11 @@ export function parseWorkingHours(statements: string[]): WeeklyHours | null {
       if (!assigned.length) {
         // « Fermé le mercredi. » on its own closes that day for every clause.
         excluded.forEach((d) => closedEverywhere.add(d));
+        cuts.forEach((day) => day.push(...clauseCuts));
         continue;
       }
       for (const { days, ranges } of assigned)
-        for (const d of days) if (!excluded.has(d)) weekly[d].push(...ranges);
+        for (const d of days) if (!excluded.has(d)) weekly[d].push(...without(ranges, clauseCuts));
       found = true;
     }
   }
@@ -316,7 +427,7 @@ export function parseWorkingHours(statements: string[]): WeeklyHours | null {
   return weekly.map((ranges, day) =>
     day === 0 || closedEverywhere.has(day)
       ? []
-      : ranges
+      : without(ranges, cuts[day])
           .map(([a, b]) => [Math.max(a, EARLIEST), Math.min(b, LATEST)] as Range)
           .filter(([a, b]) => b - a >= 30)
           .sort((x, y) => x[0] - y[0]),
