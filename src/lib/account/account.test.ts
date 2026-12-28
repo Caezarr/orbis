@@ -175,7 +175,7 @@ describe("eraseWorkspace", () => {
     const error = await eraseWorkspace(identity, d).catch((e) => e);
     expect(error.message).not.toMatch(/Rien n’a été supprimé/);
     expect(error.message).toContain("connexions de messagerie et d’agenda ont été retirées (2)");
-    expect(error.message).toContain("abonnement a échoué : il n’a pas été modifié");
+    expect(error.message).toContain("La résiliation de l’abonnement a été interrompue");
     expect(error.message).toContain("Vos données sont intactes");
   });
   it("reports the revoked connections and the cancelled subscription when the rows step fails", async () => {
@@ -249,6 +249,20 @@ describe("cancelTenantSubscription (Stripe mocked)", () => {
     expect(client.checkout.sessions.list).toHaveBeenCalledWith({ customer: "cus_1", status: "open", limit: 100 });
     expect(client.checkout.sessions.expire.mock.calls.map((call) => call[0])).toEqual(["cs_1", "cs_2"]);
     expect(client.checkout.sessions.expire.mock.invocationCallOrder[0]).toBeLessThan(client.subscriptions.list.mock.invocationCallOrder[0]);
+  });
+  it("a second cancellation that fails never reads as « nothing changed »", async () => {
+    const client = stripe([{ id: "sub_1", status: "active" }, { id: "sub_2", status: "past_due" }]);
+    client.subscriptions.cancel.mockResolvedValueOnce({ status: "canceled" }).mockRejectedValueOnce(new Error("stripe down"));
+    const eraseRows = vi.fn();
+    const error = await eraseWorkspace({ userId: "u1", tenantId: "t1", workspaceId: "w1" }, {
+      revokeConnections: async () => ({ status: "revoked", revoked: 1 }),
+      cancelSubscription: (tenantId) => cancelTenantSubscription(db("cus_1") as never, tenantId, () => client),
+      eraseRows,
+    }).catch((e) => e);
+    expect(client.subscriptions.cancel).toHaveBeenCalledTimes(2);
+    expect(eraseRows).not.toHaveBeenCalled();
+    expect(error.message).toContain("peut-être déjà été résilié");
+    expect(error.message).not.toContain("pas été modifié");
   });
   it("nothing to cancel", async () => {
     const client = stripe();

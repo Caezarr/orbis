@@ -85,7 +85,9 @@ export function eraseFailureMessage(
     ? `Vos connexions de messagerie et d’agenda ont été retirées (${done.revoked}) : Orbi ne lit plus vos boîtes.`
     : "Aucune connexion de messagerie ou d’agenda n’a été retirée lors de cet essai.";
   if (step === "subscription")
-    return `${revoked} La résiliation de l’abonnement a échoué : il n’a pas été modifié. ${retry}`;
+    // Subscriptions are cancelled one by one, and a call that timed out may have
+    // gone through: never say nothing changed.
+    return `${revoked} La résiliation de l’abonnement a été interrompue : il a peut-être déjà été résilié, en tout ou en partie. ${retry}`;
   const subscription = done.subscription === "canceled" ? " L’abonnement a été résilié." : "";
   return `${revoked}${subscription} La suppression des données a échoué. ${retry} Si l’erreur persiste, contactez le support.`;
 }
