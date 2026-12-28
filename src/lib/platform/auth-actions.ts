@@ -70,6 +70,15 @@ const fail = (status: number, error: string): AuthActionResult => ({ status, bod
 function callback(origin: string) {
   return new URL("/api/auth/callback", origin).toString();
 }
+/**
+ * CGU acceptance waiting for the callback. It belongs to the last click only: a
+ * plain sign-in drops the one an unfinished sign-up left, or the callback would
+ * record it on an account whose owner never saw the CGU.
+ */
+function setTermsPending(deps: AuthActionDeps, intent: "sign-in" | "sign-up", maxAgeSeconds: number) {
+  if (intent === "sign-up") deps.setCookie("orbis_terms_pending", TERMS_VERSION, maxAgeSeconds);
+  else deps.setCookie("orbis_terms_pending", "", 0);
+}
 function termsData() {
   return { terms_version: TERMS_VERSION, terms_accepted_at: new Date().toISOString() };
 }
@@ -115,7 +124,7 @@ export async function runAuthAction(action: string, raw: unknown, deps: AuthActi
     // An account Supabase already opened through a Google/Microsoft sign-in
     // click (no CGU on record) is not re-created by this link: the callback
     // records the acceptance given here, else it would sign that account out.
-    if (intent === "sign-up") deps.setCookie("orbis_terms_pending", TERMS_VERSION, 3600);
+    setTermsPending(deps, intent, 3600);
     const { error } = await deps.auth.signInWithOtp({
       email: address,
       options: {
@@ -137,7 +146,7 @@ export async function runAuthAction(action: string, raw: unknown, deps: AuthActi
     if (!(provider === "google" ? options.google : options.microsoft)) return fail(404, MESSAGES.disabled);
     if (intent === "sign-up" && acceptTerms !== true) return fail(400, MESSAGES.terms);
     deps.setCookie("orbis_auth_return_to", returnTo, 600);
-    if (intent === "sign-up") deps.setCookie("orbis_terms_pending", TERMS_VERSION, 600);
+    setTermsPending(deps, intent, 600);
     const { data, error } = await deps.auth.signInWithOAuth({
       provider: provider === "google" ? "google" : "azure",
       options: {

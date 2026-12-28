@@ -26,8 +26,10 @@ function deps(over: Partial<AuthActionDeps> = {}) {
     otpLimiter: allow,
     options: { password: true, magicLink: true, google: true, microsoft: true },
     providerOrigin: "https://proj.supabase.co",
-    setCookie: (n, v) => {
-      cookies[n] = v;
+    // As a browser does: max-age 0 removes the cookie.
+    setCookie: (n, v, maxAge) => {
+      if (maxAge > 0) cookies[n] = v;
+      else delete cookies[n];
     },
     cookies,
     ...over,
@@ -140,6 +142,16 @@ describe("runAuthAction", () => {
     expect((await runAuthAction("oauth", { provider: "google", intent: "sign-up" }, d)).status).toBe(400);
     await runAuthAction("oauth", { provider: "google", intent: "sign-up", acceptTerms: true }, d);
     expect(d.cookies.orbis_terms_pending).toBe(TERMS_VERSION);
+  });
+  it.each([
+    ["oauth", { provider: "google" }],
+    ["magic-link", { email: "other@b.test" }],
+  ])("a plain %s sign-in drops the CGU acceptance of an unfinished sign-up", async (action, body) => {
+    const d = deps();
+    await runAuthAction("magic-link", { email: "a@b.test", intent: "sign-up", acceptTerms: true }, d);
+    expect(d.cookies.orbis_terms_pending).toBe(TERMS_VERSION);
+    expect((await runAuthAction(action, body, d)).status).toBe(200);
+    expect(d.cookies.orbis_terms_pending).toBeUndefined();
   });
   it("unknown actions are 404", async () => {
     expect((await runAuthAction("reset-everything", {}, deps())).status).toBe(404);
