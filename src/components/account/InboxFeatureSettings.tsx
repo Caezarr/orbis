@@ -105,7 +105,7 @@ export function InboxFeatureSettings() {
       for (let i = 0; i < CLEANUP_CALLS_PER_CLICK; i++) {
         const last = await call<CleanupCall>("/api/v1/inbox/labels/cleanup", { method: "POST", body: "{}" });
         totals = addCleanupCall(totals, last);
-        if (!shouldCallAgain(last)) break;
+        if (!shouldCallAgain(last, totals)) break;
       }
       if (!totals) return;
       const left = totals.remaining;

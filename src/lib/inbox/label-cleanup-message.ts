@@ -29,13 +29,20 @@ export function addCleanupCall(totals: CleanupTotals | null, call: CleanupCall):
 }
 
 /**
- * Another call helps only when rows are left and this one made progress
- * without hitting a row it cannot touch: test mode never writes to the mailbox
- * (even to undo), and a failed row (message deleted, mailbox disconnected)
- * fails again on an immediate retry.
+ * Rows left that this click has not tried. A failed row goes to the back of
+ * the server's queue, so untried rows always come first and a failure is
+ * counted again only once every row has been tried.
  */
-export function shouldCallAgain(call: CleanupCall) {
-  return call.remaining > 0 && call.removed > 0 && call.failed === 0 && call.skippedRealInTestMode === 0;
+const untried = (totals: CleanupTotals) => Math.max(0, totals.remaining - totals.failed);
+
+/**
+ * Another call helps while this one made progress and untried rows are left.
+ * One row that cannot be cleaned (message deleted) never stops the others; a
+ * call where nothing was removed (mailbox disconnected) does. Test mode never
+ * writes to the mailbox, even to undo.
+ */
+export function shouldCallAgain(call: CleanupCall, totals: CleanupTotals) {
+  return call.removed > 0 && call.skippedRealInTestMode === 0 && untried(totals) > 0;
 }
 
 export function cleanupMessage(totals: CleanupTotals) {
@@ -45,7 +52,10 @@ export function cleanupMessage(totals: CleanupTotals) {
       : "Libellés désactivés. Il ne reste aucun libellé Orbi dans votre messagerie.";
   if (totals.skippedRealInTestMode)
     return `Libellés désactivés. ${totals.remainingInMailbox} message(s) gardent un libellé Orbi dans votre messagerie : Orbis fonctionne en mode test et n’écrit rien dans votre messagerie, même pour retirer ses libellés. Vous pouvez les retirer vous-même dans Gmail ou Outlook.`;
-  if (totals.failed)
-    return `Libellés désactivés. ${totals.remaining} message(s) n’ont pas pu être nettoyés (message supprimé ou déplacé, ou connexion à la messagerie interrompue). Réessayez plus tard ; s’ils restent, retirez ces libellés vous-même dans Gmail ou Outlook.`;
+  if (totals.failed) {
+    const left = untried(totals);
+    const rest = left ? ` ${left} autre(s) message(s) n’ont pas encore été traités.` : "";
+    return `Libellés désactivés. ${totals.remaining - left} message(s) n’ont pas pu être nettoyés (message supprimé ou déplacé, ou connexion à la messagerie interrompue).${rest} Réessayez plus tard ; s’ils restent, retirez ces libellés vous-même dans Gmail ou Outlook.`;
+  }
   return `Libellés désactivés. ${totals.remaining} message(s) restent à nettoyer : relancez le retrait.`;
 }

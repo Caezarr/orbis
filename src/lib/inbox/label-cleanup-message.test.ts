@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addCleanupCall, cleanupMessage, shouldCallAgain, type CleanupCall } from "./label-cleanup-message";
+import { addCleanupCall, CLEANUP_CALLS_PER_CLICK, cleanupMessage, shouldCallAgain, type CleanupCall } from "./label-cleanup-message";
 
 const call = (patch: Partial<CleanupCall>): CleanupCall => ({
   removed: 0,
@@ -13,13 +13,36 @@ const call = (patch: Partial<CleanupCall>): CleanupCall => ({
 
 describe("label cleanup loop", () => {
   it("calls again only while a call makes progress on rows it can touch", () => {
-    expect(shouldCallAgain(call({ removed: 10, remaining: 4 }))).toBe(true);
-    expect(shouldCallAgain(call({ removed: 3, remaining: 0 }))).toBe(false);
+    const again = (patch: Partial<CleanupCall>) => shouldCallAgain(call(patch), addCleanupCall(null, call(patch)));
+    expect(again({ removed: 10, remaining: 4 })).toBe(true);
+    expect(again({ removed: 3, remaining: 0 })).toBe(false);
     // Test mode never writes to the mailbox: retrying cannot remove these.
-    expect(shouldCallAgain(call({ removed: 2, skippedRealInTestMode: 1, remaining: 1 }))).toBe(false);
-    // A row that failed (message deleted, mailbox disconnected) fails again right away.
-    expect(shouldCallAgain(call({ removed: 9, failed: 1, remaining: 1 }))).toBe(false);
-    expect(shouldCallAgain(call({ remaining: 5 }))).toBe(false);
+    expect(again({ removed: 2, skippedRealInTestMode: 1, remaining: 1 })).toBe(false);
+    // Only the failed row is left: it fails again right away.
+    expect(again({ removed: 9, failed: 1, remaining: 1 })).toBe(false);
+    expect(again({ remaining: 5 })).toBe(false);
+    // Nothing removed (mailbox disconnected): the next rows would fail too.
+    expect(again({ failed: 10, remaining: 60 })).toBe(false);
+  });
+  it("one message that cannot be cleaned never stops the others", () => {
+    // 60 rows, 10 per call, one deleted message; a failed row goes to the back of the queue.
+    let queue = Array.from({ length: 60 }, (_, i) => i);
+    let totals: CleanupCall | null = null;
+    let calls = 0;
+    for (let i = 0; i < CLEANUP_CALLS_PER_CLICK; i++) {
+      const batch = queue.slice(0, 10);
+      const failed = batch.filter((id) => id === 3);
+      queue = [...queue.slice(10), ...failed];
+      const removed = batch.length - failed.length;
+      const last = call({ removed, removedFromMailbox: removed, failed: failed.length, remaining: queue.length, remainingInMailbox: queue.length });
+      totals = addCleanupCall(totals, last);
+      calls++;
+      if (!shouldCallAgain(last, totals)) break;
+    }
+    expect(calls).toBe(6);
+    expect(queue).toEqual([3]);
+    expect(cleanupMessage(totals!)).toContain("1 message(s) n’ont pas pu être nettoyés");
+    expect(cleanupMessage(totals!)).not.toContain("pas encore été traités");
   });
   it("sums what was done and keeps the latest counts left", () => {
     const totals = addCleanupCall(
@@ -57,6 +80,11 @@ describe("cleanupMessage", () => {
     const text = cleanupMessage(call({ removed: 2, failed: 1, remaining: 1, remainingInMailbox: 1 }));
     expect(text).toContain("1 message(s) n’ont pas pu être nettoyés");
     expect(text).not.toContain("relancez");
+  });
+  it("never counts messages it did not try as failed", () => {
+    const text = cleanupMessage(call({ failed: 10, remaining: 60, remainingInMailbox: 60 }));
+    expect(text).toContain("10 message(s) n’ont pas pu être nettoyés");
+    expect(text).toContain("50 autre(s) message(s) n’ont pas encore été traités");
   });
   it("asks to relaunch only when the click stopped while still making progress", () => {
     expect(cleanupMessage(call({ removed: 100, remaining: 7, remainingInMailbox: 7 }))).toBe(
