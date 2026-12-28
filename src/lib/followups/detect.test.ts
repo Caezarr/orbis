@@ -70,6 +70,10 @@ describe("classifyOwnerMessage (code first, model only when ambiguous)", () => {
     ["Nous intervenons bien à Lille.", "ambiguous"],
     ["Je vous envoie ci-joint notre devis.", "quote"],
     ["Je vous rappelle que notre devis est valable 30 jours.", "quote"],
+    ["Nous vous rappelons que notre devis est valable 30 jours.", "quote"],
+    ["Nous vous envoyons ci-joint notre devis, valable jusqu'à vendredi.", "quote"],
+    ["Voici le devis de 1 200 € TTC. Je reviens vers vous vendredi pour en parler.", "quote"],
+    ["Notre offre est en pièce jointe. Nous vous rappellerons mardi.", "quote"],
   ])("%s → %s", (text, kind) => expect(classifyOwnerMessage(text)).toBe(kind));
   it.each([
     "Bien reçu, je vous envoie le devis d'ici vendredi.",
@@ -81,8 +85,24 @@ describe("classifyOwnerMessage (code first, model only when ambiguous)", () => {
     "Merci pour les photos, je reviens vers vous avec un chiffrage.",
     "Je vous rappelle jeudi pour fixer le prix.",
     "Thanks, I'll send the quote on Monday.",
+    "Nous vous envoyons le devis demain.",
+    "On vous fait parvenir le devis demain.",
+    "Vous recevrez le devis vendredi.",
+    "Le devis vous sera envoyé lundi.",
+    "Votre devis est en cours de préparation.",
+    "Le devis arrive demain, bonne journée.",
+    "Voici les photos. Je reviens vers vous avec le devis.",
+    "Voici notre première estimation. Je vous envoie le devis définitif demain.",
   ])("a promise of the owner is never read as a sent quote: %s", (text) =>
     expect(classifyOwnerMessage(text)).toBe("ambiguous"),
+  );
+  it.each(["je reviens avec ", "je vous envoie le devis en cours voici ", "devis ", "voici "])(
+    "stays fast on a long repetitive mail: %s",
+    (words) => {
+      const start = performance.now();
+      classifyOwnerMessage(words.repeat(Math.ceil(30_000 / words.length)));
+      expect(performance.now() - start).toBeLessThan(2000);
+    },
   );
   it("ignores quoted customer history", () => {
     expect(classifyOwnerMessage("Merci, c'est noté.\n\nLe 1 oct. 2026 à 10:00, Claire a écrit :\n> Quel est votre prix ?")).toBe("closing");
