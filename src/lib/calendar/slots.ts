@@ -182,19 +182,28 @@ const DAY_INDEX: Record<string, number> = {
   sam: 6,
 };
 // Full day names may be plural (« les samedis »); abbreviations may not
-// (« mars » is a month, not « mar » + s).
+// (« mars » is a month, not « mar » + s). Whole words only: « hors marchés
+// publics » names no Tuesday. Applied to folded text (no accents).
 const DAY =
-  "(dimanche|lundi|mardi|mercredi|jeudi|vendredi|samedi|dim|lun|mar|mer|jeu|ven|sam)(?:(?<=[ie])s)?\\.?";
+  "(?<![a-z])(dimanche|lundi|mardi|mercredi|jeudi|vendredi|samedi|dim|lun|mar|mer|jeu|ven|sam)(?:(?<=[ie])s)?(?![a-z])\\.?";
 const DAY_LIST = `${DAY}(?:\\s*(?:,|&|et|ou|au|a|-|–)?\\s*(?:(?:le|les)\\s+)?${DAY})*`;
 const TIME = "(\\d{1,2})\\s*(?:h|:)\\s*(\\d{2})?";
 // Days the statement takes OUT of the working hours: « fermé le samedi »,
-// « sauf le mercredi », « samedi sur rendez-vous ». They are never offered.
+// « sauf le mercredi », « pas d'intervention le mercredi », « samedi : fermé »,
+// « samedi sur rendez-vous ». They are never offered. The day-first closure
+// must end there: « vendredi fermé à 17h », « du lundi au samedi fermé le
+// dimanche » do not close the days before the word.
+const CLOSED = "(?:fermee?s?|fermeture|clos|closed)";
+const NOT_OPEN = "(?:pas|aucune?|jamais)\\s+(?:(?:de\\s+|d['’]\\s*)?(?!fermeture)[a-z]+\\s+){0,2}?";
 const EXCLUDED_DAYS = new RegExp(
-  `\\b(?:sauf|hors|excepte|except|fermee?s?|fermeture|clos|closed)\\b\\s*(?:(?:tous\\s+)?(?:le|les|l'|on|the)\\s+)?${DAY_LIST}` +
-    `|(?:(?:le|les)\\s+)?${DAY_LIST}\\s*\\(?\\s*(?:uniquement\\s+|seulement\\s+)?sur\\s+(?:rendez[- ]?vous|rdv|demande)`,
+  `\\b(?:(?:sauf|hors|excepte|except|(?<!pas de |aucune |sans )${CLOSED})\\b\\s*|${NOT_OPEN})(?:(?:tous\\s+)?(?:le|les|l'|du|on|the)\\s+)?${DAY_LIST}` +
+    `|(?:(?:le|les)\\s+)?${DAY_LIST}\\s*(?:\\(?\\s*(?:uniquement\\s+|seulement\\s+)?sur\\s+(?:rendez[- ]?vous|rdv|demande)` +
+    `|[:(–-]?\\s*(?:(?:est|sont|c'est)\\s+)?${CLOSED}(?=\\s*(?:$|[).!]|et\\b|toute la journee)))`,
   "g",
 );
-const CLOSING_WORD = /\b(?:fermee?s?|fermeture|clos|closed)\b/;
+const CLOSING_WORD = new RegExp(`\\b${CLOSED}\\b`);
+/** A comma part made of days only: « le mardi et le dimanche ». */
+const ONLY_DAYS = new RegExp(`^\\s*(?:(?:et|ou)\\s+)?(?:(?:le|les|du)\\s+)?${DAY_LIST}\\s*[).]?\\s*$`);
 function minutesOf(h: string, m?: string) {
   const hh = Number(h);
   const mm = m ? Number(m) : 0;
@@ -235,7 +244,9 @@ function rangesIn(text: string) {
  * (« lun-ven 8h-18h, samedi 9h-12h »); a part with days but no hours lends
  * them to the next part (« lundi, mardi et jeudi de 9h à 12h »), a part with
  * hours but no days takes the previous days (« lun-ven 8h-12h, 14h-18h »).
- * Closed / by-appointment days are removed, never offered. Returns null when
+ * Closed / by-appointment days are removed, never offered, including a list
+ * that goes on after a comma (« fermé le lundi, le mardi et le dimanche »),
+ * unless hours follow in the clause. Returns null when
  * nothing usable is found (the caller uses defaults and marks the hours as to
  * be confirmed).
  */
@@ -252,12 +263,20 @@ export function parseWorkingHours(statements: string[]): WeeklyHours | null {
       let lent = new Set<number>();
       let previous: Set<number> | null = null;
       let waiting: Range[] = [];
-      for (const part of clause.split(",")) {
+      let closedList = false;
+      const parts = clause.split(",");
+      for (const [i, part] of parts.entries()) {
+        if (closedList && ONLY_DAYS.test(part) && !parts.slice(i).some((p) => rangesIn(p).length)) {
+          daysIn(part).forEach((d) => excluded.add(d));
+          continue;
+        }
+        closedList = false;
         let rest = part;
         let closing = false;
         for (const m of part.matchAll(EXCLUDED_DAYS)) {
           daysIn(m[0]).forEach((d) => excluded.add(d));
           if (CLOSING_WORD.test(m[0])) closing = true;
+          closedList = /^(?:sauf|hors|except|ferme|clos|pas|aucun|jamais)/.test(m[0]) && !part.slice(m.index + m[0].length).trim();
           rest = rest.replace(m[0], " ");
         }
         const days = daysIn(rest);

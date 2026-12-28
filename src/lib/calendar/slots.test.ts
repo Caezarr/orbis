@@ -48,6 +48,8 @@ describe("timezone arithmetic", () => {
 });
 
 describe("working hours from the company sheet", () => {
+  // One digit per day, Sunday first: 1 = the day has hours.
+  const open = (...statements: string[]) => parseWorkingHours(statements)!.map((d) => (d.length ? 1 : 0)).join("");
   it("parses common French statements", () => {
     const w = parseWorkingHours(["Du lundi au vendredi de 8h à 12h et de 13h30 à 17h"])!;
     expect(w[1]).toEqual([[480, 720], [810, 1020]]);
@@ -82,6 +84,36 @@ describe("working hours from the company sheet", () => {
     expect(parseWorkingHours(["Fermés les samedis et dimanches", "Lun-sam 8h-18h"])![6]).toEqual([]);
     // Hours of a closure are not opening hours.
     expect(parseWorkingHours(["Fermé le lundi de 12h à 14h"])).toBeNull();
+  });
+  it("reads a closure whatever the word order", () => {
+    const noWednesday = "0110110";
+    for (const statement of [
+      "Lun-ven 8h-18h, mercredi fermé",
+      "Lun-ven 8h-18h, mercredi : fermé",
+      "Lun-ven 8h-18h (mercredi fermé)",
+      "Lun-ven 8h-18h. Mercredi : fermé",
+      "Lun-ven 8h-18h. Le mercredi est fermé.",
+      "Lun-ven 8h-18h. Pas d'intervention le mercredi",
+      "Lun-ven 8h-18h, jamais le mercredi",
+    ])
+      expect([statement, open(statement)]).toEqual([statement, noWednesday]);
+    expect(open("Du lundi au samedi 8h-18h, mercredi fermé et samedi 9h-12h")).toBe("0110111");
+    expect(open("Lun-sam 8h-18h", "Fermé du samedi au lundi")).toBe("0011110");
+  });
+  it("keeps a list of closed days closed after a comma", () => {
+    expect(open("Lun-sam 8h-18h", "Fermé le lundi, le mardi et le dimanche")).toBe("0001111");
+    expect(open("Du lundi au samedi 8h-18h sauf mercredi, samedi et dimanche")).toBe("0110110");
+    // Hours follow: those days are open.
+    expect(open("Fermé le lundi, mardi et jeudi de 9h à 12h")).toBe("0010100");
+    expect(open("Fermé le dimanche, du lundi au samedi, 8h-18h")).toBe("0111111");
+  });
+  it("does not close days a closure does not name", () => {
+    // « marchés » is not « mar » (Tuesday).
+    expect(open("Lun-ven 8h-18h, hors marchés publics")).toBe("0111110");
+    expect(open("Lun-ven 8h-18h, vendredi fermé à 17h")).toBe("0111110");
+    expect(open("Du lundi au samedi fermé le dimanche, 8h-18h")).toBe("0111111");
+    expect(open("Lun-sam 8h-18h, pas de fermeture le mercredi")).toBe("0111111");
+    expect(open("Du lundi au vendredi 8h-18h, fermé en août")).toBe("0111110");
   });
   it("keeps the days of each comma-separated part", () => {
     const w = parseWorkingHours(["Du lundi au vendredi 8h-18h, samedi 9h-12h"])!;
