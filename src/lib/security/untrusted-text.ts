@@ -68,11 +68,23 @@ export const BARE_DOMAIN_RE = new RegExp(
 /** Dotted tokens mixing in Cyrillic/Greek letters: homoglyph domains with any TLD. */
 export const HOMOGLYPH_DOMAIN_RE =
   /(?<![\p{L}\p{N}@._/:-])[\p{L}\p{N}-]*[Ͱ-ϿЀ-ӿ][\p{L}\p{N}-]*(?:\.[\p{L}\p{N}-]+)+|(?<![\p{L}\p{N}@._/:-])[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*\.[\p{L}\p{N}-]*[Ͱ-ϿЀ-ӿ][\p{L}\p{N}-]*/gu;
-/** Separated phone numbers ("06 12 34 56 78", "+33 (0)3 20 …") and compact ones ("0612345678", "+33612345678"). */
+/**
+ * Phone numbers, separated ("06 12 34 56 78", "+33 (0)3 20 …") or compact
+ * ("0612345678", "+33612345678"). A complete 10-digit number is matched first,
+ * so two numbers with only a space or a line break between them stay two
+ * numbers instead of one longer match that cuts the second in half.
+ */
 export const PHONE_RE =
-  /(?:\+\d{1,3}[\s.-]?)?(?:\(?\d{1,4}\)?[\s.-]){3,6}\d{2,4}|(?<!\d)(?:\+\d{8,14}|00\d{8,13}|0\d{8,9})(?!\d)/g;
+  /(?<!\d)(?:(?:\+|00)33[\s.-]?(?:\(0\)[\s.-]?)?[1-9]|0[1-9])(?:[\s.-]?\d{2}){4}(?!\d)|(?:\+\d{1,3}[\s.-]?)?(?:\(?\d{1,4}\)?[\s.-]){3,6}\d{2,4}|(?<!\d)(?:\+\d{8,14}|00\d{8,13}|0\d{8,9})(?!\d)/g;
 
 const lastDigits = (s: string) => s.replace(/\D/g, "").slice(-9);
+/**
+ * Phones of a trusted text, by their last 9 digits ("+33 6…" = "06…"). Read
+ * line by line: other formats could still run into the number below.
+ */
+export const phoneKeys = (text: string) =>
+  new Set(text.split(/\n/).flatMap((line) => [...line.matchAll(PHONE_RE)].map((m) => lastDigits(m[0]))));
+export const isKnownPhone = (phone: string, keys: Set<string>) => keys.has(lastDigits(phone));
 
 /** True when `text` contains a bare/title-case-safe domain match (see isLikelyDomain). */
 export function isLikelyDomain(match: string) {
@@ -141,10 +153,7 @@ const TRAILING_PUNCT = /[.,;:!?…)\]]+$/;
 export function trustedContact(kind: ContactKind, value: string, trusted: string) {
   const v = value.replace(TRAILING_PUNCT, "");
   if (kind === "phone") {
-    const d = lastDigits(v);
-    if (v.replace(/\D/g, "").length < 8) return true;
-    for (const m of trusted.matchAll(PHONE_RE)) if (lastDigits(m[0]) === d) return true;
-    return false;
+    return v.replace(/\D/g, "").length < 8 || isKnownPhone(v, phoneKeys(trusted));
   }
   return containsToken(trusted, v, { allowPathAfter: kind === "domain" || kind === "link" });
 }

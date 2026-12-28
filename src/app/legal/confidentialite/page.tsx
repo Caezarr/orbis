@@ -87,7 +87,9 @@ export default function Page() {
           empreintes (hash SHA-256), le classement obtenu, un aperçu de l’objet (120 caractères au plus) et un aperçu du
           brouillon rédigé par Orbis (1 200 caractères au plus), les questions d’Orbi sur ce brouillon, les extraits de
           vos sources cités par le brouillon et, pour une demande de rendez-vous, les créneaux de votre agenda proposés.
-          Ces éléments sont effacés après 30 jours.
+          Les aperçus, les questions, les extraits cités et les créneaux sont effacés après 30 jours. Les identifiants
+          techniques, les empreintes et le classement sont gardés pendant la durée de vie de l’espace, pour ne jamais
+          traiter deux fois le même e-mail ; ils ne contiennent ni le texte de l’e-mail ni l’adresse de l’expéditeur.
         </li>
         <li>Le brouillon complet est créé dans votre boîte mail ; il y reste sous votre contrôle.</li>
       </ul>
@@ -161,8 +163,9 @@ export default function Page() {
       <ul>
         <li>
           Si vous indiquez l’adresse de votre site, la page web publique est lue côté serveur pour en tirer un profil. Ce
-          profil n’est pas enregistré sur nos serveurs : il est conservé dans le stockage local de votre navigateur pendant
-          24 heures au plus.
+          profil n’est pas enregistré sur nos serveurs : il est conservé dans le stockage local de votre navigateur et
+          n’est plus utilisé après 24 heures. Votre navigateur ne l’efface pas de lui-même : il est supprimé à votre
+          prochaine visite sur /start, ou dès que vous effacez les données du site.
         </li>
         <li>
           Un aperçu de brouillon par IA peut être généré à partir de ce contenu public, avec des limites de fréquence. Le
@@ -253,7 +256,7 @@ export default function Page() {
             "Données de contact des demandes (nom, e-mail, domaine, besoin, budget, délai)",
             "Effacées 24 mois après la dernière activité, ou à la demande (« Effacer le contact »)",
           ],
-          ["Profil de site sur /start (sans compte)", "Navigateur du visiteur, 24 heures au plus"],
+          ["Profil de site sur /start (sans compte)", "Navigateur du visiteur : plus utilisé après 24 heures, effacé à la visite suivante de /start"],
           ["Compteurs anti-abus (empreinte d’IP ou d’e-mail)", "2 jours au plus"],
           ["Compte et espace", "Jusqu’à suppression du compte"],
           ["Factures", "Conservées par Stripe selon ses propres obligations légales"],
@@ -325,7 +328,7 @@ export default function Page() {
           ne nécessitent pas de consentement.
         </li>
         <li>
-          <strong>Stockage local du navigateur</strong> : profil de site sur /start (24 heures au plus) et préférences
+          <strong>Stockage local du navigateur</strong> : profil de site sur /start (plus utilisé après 24 heures, effacé à la visite suivante) et préférences
           d’affichage.
         </li>
         <li>

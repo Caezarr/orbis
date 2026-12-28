@@ -68,10 +68,62 @@ describe("classifyOwnerMessage (code first, model only when ambiguous)", () => {
     ["Pouvez-vous m'envoyer les dimensions ?", "question"],
     ["Merci, bonne journée !", "closing"],
     ["Nous intervenons bien à Lille.", "ambiguous"],
+    ["Je vous envoie ci-joint notre devis.", "quote"],
+    ["Je vous rappelle que notre devis est valable 30 jours.", "quote"],
+    ["Nous vous rappelons que notre devis est valable 30 jours.", "quote"],
+    ["Nous vous envoyons ci-joint notre devis, valable jusqu'à vendredi.", "quote"],
+    ["Voici le devis de 1 200 € TTC. Je reviens vers vous vendredi pour en parler.", "quote"],
+    ["Notre offre est en pièce jointe. Nous vous rappellerons mardi.", "quote"],
   ])("%s → %s", (text, kind) => expect(classifyOwnerMessage(text)).toBe(kind));
+  it.each([
+    "Bien reçu, je vous envoie le devis d'ici vendredi.",
+    "Merci, je vous enverrai notre devis après la visite.",
+    "Je vais vous préparer une offre pour 1 200 € environ.",
+    "Nous vous ferons parvenir notre proposition la semaine prochaine.",
+    "J'envoie le devis demain.",
+    "Je vous fais le devis dans la journée, ça vous va ?",
+    "Merci pour les photos, je reviens vers vous avec un chiffrage.",
+    "Je vous rappelle jeudi pour fixer le prix.",
+    "Thanks, I'll send the quote on Monday.",
+    "Nous vous envoyons le devis demain.",
+    "On vous fait parvenir le devis demain.",
+    "Vous recevrez le devis vendredi.",
+    "Le devis vous sera envoyé lundi.",
+    "Votre devis est en cours de préparation.",
+    "Le devis arrive demain, bonne journée.",
+    "Voici les photos. Je reviens vers vous avec le devis.",
+    "Voici notre première estimation. Je vous envoie le devis définitif demain.",
+  ])("a promise of the owner is never read as a sent quote: %s", (text) =>
+    expect(classifyOwnerMessage(text)).toBe("ambiguous"),
+  );
+  it.each(["je reviens avec ", "je vous envoie le devis en cours voici ", "devis ", "voici "])(
+    "stays fast on a long repetitive mail: %s",
+    (words) => {
+      const start = performance.now();
+      classifyOwnerMessage(words.repeat(Math.ceil(30_000 / words.length)));
+      expect(performance.now() - start).toBeLessThan(2000);
+    },
+  );
   it("ignores quoted customer history", () => {
     expect(classifyOwnerMessage("Merci, c'est noté.\n\nLe 1 oct. 2026 à 10:00, Claire a écrit :\n> Quel est votre prix ?")).toBe("closing");
   });
+  it.each([
+    "Pourriez-vous me confirmer vos disponibilités pour la visite. Merci, bonne journée.",
+    "Merci de m'envoyer les photos du mur.",
+    "Merci de me confirmer la date, bonne journée.",
+    "Merci d'avance, bonne journée.",
+    "Bonjour Claire,\nDans l'attente de votre retour sur la date proposée, bonne journée.\nPaul",
+    "Parfait, tenez-moi au courant. Bonne journée",
+    "Thanks, let me know which day suits you.",
+  ])("a polite request to the customer is never read as a closing by code: %s", (text) =>
+    expect(classifyOwnerMessage(text)).toBe("ambiguous"),
+  );
+  it.each([
+    "Merci pour votre retour, bonne journée.",
+    "Merci de votre confiance, à bientôt.",
+    "Merci de m'avoir répondu si vite. Bonne journée",
+    "Parfait, c'est noté. Bonne soirée !",
+  ])("a plain thank-you stays a closing: %s", (text) => expect(classifyOwnerMessage(text)).toBe("closing"));
 });
 
 const ctx = (over: Partial<FollowupContext> = {}): FollowupContext => ({

@@ -29,7 +29,7 @@ export function entitlementView(e: Entitlement, extra: { enforced: boolean; cont
     plan: e.plan,
     planLabel: planCatalog()[e.plan].label,
     canProcess: e.canProcess,
-    ...(e.reason ? { reason: e.reason, message: blockMessage(e.reason) } : {}),
+    ...(e.reason ? { reason: e.reason, message: blockMessage(e.reason, { cancelAtPeriodEnd: e.cancelAtPeriodEnd }) } : {}),
     draftsUsed: e.draftsUsed,
     draftsIncluded: e.includedDrafts,
     draftsRemaining: e.draftsRemaining,
@@ -45,6 +45,22 @@ export function entitlementView(e: Entitlement, extra: { enforced: boolean; cont
 const plural = (n: number, word: string) => `${n} ${word}${n > 1 ? "s" : ""}`;
 const date = (iso?: string) =>
   iso ? new Date(iso).toLocaleDateString("fr-FR", { day: "numeric", month: "long" }) : null;
+
+/** True only when the pause lifts by itself: a reached quota on a plan that renews. */
+const resumesOnItsOwn = (view: EntitlementView) =>
+  view.reason === "quota_reached" && !view.cancelAtPeriodEnd && !!date(view.periodEnd);
+
+/**
+ * The continuous-drafting pause line of /billing, or null when not paused.
+ * Only a reached quota on a renewing plan resumes on its own (new period); an
+ * ended trial, an unpaid or canceled plan stays paused until the owner acts,
+ * which the block message above it says.
+ */
+export function pauseNote(view: EntitlementView): string | null {
+  if (!view.continuousPaused) return null;
+  const base = "Les brouillons en continu sont en pause : Orbi ne lit pas vos nouveaux mails en attendant.";
+  return resumesOnItsOwn(view) ? `${base} Ils reprendront automatiquement le ${date(view.periodEnd)}.` : base;
+}
 
 type Banner = {
   tone: "info" | "warning" | "blocked";
@@ -72,10 +88,13 @@ export function bannerFor(view: EntitlementView | null): Banner | null {
               ? "Abonnement résilié."
               : "Essai terminé.",
       body:
-        (view.reason === "quota_reached" && date(view.periodEnd)
+        (resumesOnItsOwn(view)
           ? `Le traitement reprend le ${date(view.periodEnd)}, ou dès maintenant avec une formule supérieure.`
           : (view.message ?? "")) + paused,
-      cta: view.reason === "past_due" || view.reason === "canceled" ? "Gérer mon abonnement" : "Choisir une formule",
+      cta:
+        view.reason === "past_due" || view.reason === "canceled" || (view.reason === "quota_reached" && view.cancelAtPeriodEnd)
+          ? "Gérer mon abonnement"
+          : "Choisir une formule",
     };
   if (view.plan === "trial") {
     const days = view.trialDaysRemaining ?? 0;

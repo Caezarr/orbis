@@ -5,6 +5,7 @@
  *  - verifyQuote(): a model-proposed quote must be an exact substring.
  *  - redactThirdParty(): remove customer names / emails / phones before storage.
  */
+import { isKnownPhone, PHONE_RE, phoneKeys } from "@/lib/security/untrusted-text";
 
 /** Lowercase, accent-folded, whitespace-collapsed. */
 export function fold(text: string) {
@@ -48,7 +49,6 @@ export function verifyQuote(quote: string, text: string) {
 }
 
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
-const PHONE = /(?:\+\d{1,3}[\s.-]?)?(?:\(?\d{1,4}\)?[\s.-]){3,6}\d{2,4}/g;
 const TITLE_NAME =
   /\b(M\.|Mme|Mlle|Mr\.?|Mrs\.?|Ms\.?|Dr\.?|Me|Madame|Monsieur|Mademoiselle|Maître)\s+[A-ZÀ-Ý][\p{L}'’-]+(?:\s+[A-ZÀ-Ý][\p{L}'’-]+)?/gu;
 const GREETING_NAME =
@@ -99,14 +99,17 @@ function nameTokens(thirdParties: readonly string[]) {
  */
 export function redactThirdParty(text: string, ctx: RedactionContext = {}) {
   const owners = new Set((ctx.ownerAddresses ?? []).map((a) => a.toLowerCase()));
-  const trustedDigits = (ctx.trustedText ?? "").replace(/\D/g, "");
+  // Each phone of the trusted text, compared number by number (last 9 digits,
+  // so "+33 6…" and "06…" match): never one string of every digit of the
+  // profile, where a customer's number could hide across prices or postcodes.
+  const trustedPhones = phoneKeys(ctx.trustedText ?? "");
   let out = text.replace(EMAIL, (m) =>
     owners.has(m.toLowerCase()) ? m : "[e-mail]",
   );
-  out = out.replace(PHONE, (m) => {
-    const digits = m.replace(/\D/g, "");
-    if (digits.length < 8) return m;
-    return trustedDigits.includes(digits) ? m : "[téléphone]";
+  // Separated ("06 12 34 56 78") and compact ("0612345678", "+33612345678").
+  out = out.replace(PHONE_RE, (m) => {
+    if (m.replace(/\D/g, "").length < 8) return m;
+    return isKnownPhone(m, trustedPhones) ? m : "[téléphone]";
   });
   out = out.replace(TITLE_NAME, "[client]");
   out = out.replace(GREETING_NAME, (_m, greeting: string) => `${greeting} [client]`);

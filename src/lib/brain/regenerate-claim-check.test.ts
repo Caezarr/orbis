@@ -102,7 +102,7 @@ describe("brain regeneration claim check (opt-in)", () => {
       if (sql.includes("attempts=attempts+1")) return { rows: [job] };
       if (sql.startsWith("SELECT state FROM workspace_state"))
         return { rows: [{ state }] };
-      if (sql.startsWith("SELECT id,message_id,thread_id,connected_account_id FROM inbox_messages"))
+      if (sql.startsWith("SELECT m.id,m.message_id,m.thread_id,m.connected_account_id FROM inbox_messages"))
         return { rows: [{ id: "row-1", message_id: "m1", thread_id: "th", connected_account_id: "acc" }] };
       if (sql.includes("AS reserved")) return { rows: [{ reserved: "0" }] };
       return { rows: [], rowCount: 1 };
@@ -152,5 +152,41 @@ describe("brain regeneration claim check (opt-in)", () => {
     const r = await runOneBrainJob(identity, { ...h, claimChecker: checker, entitlement: async () => ent } as never);
     expect(r).toMatchObject({ failure: null, stats: { outcome: "simulated", flags: ["claim_check:unavailable"] } });
     expect((h.createReplyDraft.mock.calls[0]![0] as { body: string }).body).toBe(body);
+  });
+});
+
+describe("brain regeneration after « Effacer le contact »", () => {
+  beforeEach(() => {
+    vi.stubEnv("ORBIS_INBOX_DRAFTS_ENABLED", "true");
+    vi.stubEnv("ORBIS_OPERATIONS_MONTHLY_CAP_CENTS", "1000");
+    mock.query.mockReset();
+    mock.transaction.mockImplementation((fn) => fn({ query: mock.query }));
+    mock.query.mockImplementation(async (sql: string) => {
+      if (sql.startsWith("SELECT 1 FROM memberships")) return { rowCount: 1, rows: [{}] };
+      if (sql.startsWith("SELECT * FROM brain_jobs")) return { rows: [job] };
+      if (sql.includes("attempts=attempts+1")) return { rows: [job] };
+      if (sql.startsWith("SELECT state FROM workspace_state")) return { rows: [{ state }] };
+      // The thread's request was erased: the erasure predicate filters the target out.
+      if (sql.startsWith("SELECT m.id,m.message_id,m.thread_id,m.connected_account_id FROM inbox_messages"))
+        return { rows: [] };
+      if (sql.includes("AS reserved")) return { rows: [{ reserved: "0" }] };
+      return { rows: [], rowCount: 1 };
+    });
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("a job queued before the erasure never reads the thread, calls the model or writes a draft", async () => {
+    const h = harness();
+    const r = await runOneBrainJob(identity, { ...h, entitlement: async () => ent } as never);
+    expect(r).toMatchObject({ processed: true, stats: { outcome: "target_unavailable" } });
+    const target = mock.query.mock.calls
+      .map(([s]) => String(s))
+      .find((s) => s.startsWith("SELECT m.id,m.message_id,m.thread_id,m.connected_account_id FROM inbox_messages"))!;
+    expect(target).toContain("FROM pipeline_items ei");
+    expect(target).toContain("ei.thread_id=m.thread_id");
+    expect(target).toContain("ei.contact_erased_at IS NOT NULL");
+    expect(h.inboxModel.draft).not.toHaveBeenCalled();
+    expect(h.createReplyDraft).not.toHaveBeenCalled();
+    expect(usageKinds()).toEqual([]);
   });
 });

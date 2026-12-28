@@ -47,6 +47,42 @@ describe("redactThirdParty", () => {
       redactThirdParty("Notre ligne : 03 20 00 00 00", { trustedText: "Tél. 03 20 00 00 00" }),
     ).toContain("03 20 00 00 00");
   });
+  it("redacts phone numbers written without separators", () => {
+    const out = redactThirdParty(
+      "Appelez Karim au 0611223344, ou son associé au +33698765432.",
+    );
+    expect(out).not.toMatch(/0611223344|98765432/);
+    expect(out.match(/\[téléphone\]/g)).toHaveLength(2);
+  });
+  it("keeps a compact company number from the profile, in any notation", () => {
+    expect(
+      redactThirdParty("Notre ligne : 0320000000, ou +33 3 20 00 00 00", { trustedText: "Tél. 03 20 00 00 00" }),
+    ).toBe("Notre ligne : 0320000000, ou +33 3 20 00 00 00");
+  });
+  it("does not keep a number whose digits only appear across the profile's figures", () => {
+    // Old check: "0612345678" was a substring of every digit of the profile.
+    expect(
+      redactThirdParty("Le client : 06 12 34 56 78", {
+        trustedText: "Devis 06 du 12/34, pose 56 € le m², code 78",
+      }),
+    ).toBe("Le client : [téléphone]");
+  });
+  it.each([
+    ["line break", "Tél. 03 20 11 22 33\n06 12 34 56 78"],
+    ["space", "Tél. 03 20 11 22 33 06 12 34 56 78"],
+    ["international", "+33 (0)3 20 11 22 33\n+33 6 12 34 56 78"],
+  ])("keeps both company numbers separated by a %s only", (_name, trustedText) => {
+    for (const text of ["Appelez le 03 20 11 22 33.", "Appelez le 06 12 34 56 78.", "03 20 11 22 33 06 12 34 56 78"])
+      expect(redactThirdParty(text, { trustedText })).toBe(text);
+    expect(redactThirdParty("Le client : 06 99 88 77 66", { trustedText })).toBe("Le client : [téléphone]");
+  });
+  it("keeps Belgian company numbers listed one per line", () => {
+    const trustedText = "02 123 45 67\n03 211 22 33";
+    expect(redactThirdParty("Appelez le 03 211 22 33.", { trustedText })).toBe("Appelez le 03 211 22 33.");
+  });
+  it("redacts two customer numbers in a row entirely", () => {
+    expect(redactThirdParty("06 99 88 77 66 07 11 22 33 44")).toBe("[téléphone] [téléphone]");
+  });
   it("redacts names derived from recipient addresses wherever they appear", () => {
     expect(
       redactThirdParty("Comme convenu avec Martin, le devis est valable 30 jours.", {

@@ -19,7 +19,7 @@ Status: built on branch `feat/followups-pipeline-report` (stacked on `feat/v1-in
 - **Is it a quote/offer/answer?** Code decides first, on the owner's own text with quoted history removed:
   - an amount or the words devis / offre / proposition / tarif → `quote`;
   - a question mark → `question`;
-  - a short thank-you or closing → `closing`, so no follow-up.
+  - a short thank-you or closing → `closing`, so no follow-up — unless it also asks the customer something without a question mark (« Merci de me confirmer la date », « Dans l'attente de votre retour, bonne journée », « tenez-moi au courant », « pourriez-vous… »): then the classifier decides (24/12; before, the polite formula alone dropped the follow-up).
   Anything else goes to the cheap classifier model (`awaitingReply`, budgeted).
 - **Stages.** Stage 1 is created when the owner has waited N business days. Stage 2 comes only after the owner actually **sent** something after the stage-1 draft (otherwise the first follow-up is still waiting in the mailbox), then another N business days without a reply. The hard maximum is 2 stages, and the workspace setting can lower it to 1.
 - **Idempotency.** `UNIQUE(pipeline_item_id, stage)`, and the draft idempotency key is `sha256(followup, tenant, workspace, account, thread, stage)`. It uses the same ledger contract as inbox drafts: `none → claimed → created | simulated | uncertain`, with reconciliation before any retry. A stage row that produced no draft can be reclaimed: `failed` on the next check while it has spent fewer than 4 paid model calls (classification, draft, claim check: `pipeline_usage` rows of that follow-up since its owner message), then only for a newer owner message; `not_needed` only for a newer owner message. Before this bound, a failure that repeats on a thread (model output rejected, provider error on draft creation) was retried, and paid again, at every check for up to 60 days. A drafted row is never redone.
@@ -62,7 +62,8 @@ The week runs from Monday 00:00 to the next Monday 00:00, Europe/Paris (DST-safe
 | Figure | Source |
 |---|---|
 | e-mails entrants lus / classés (by class) | `inbox_messages.received_at` (messages Orbi listed) |
-| brouillons préparés | inbox drafts + regenerations (`brain_jobs`) + follow-ups, `draft_state ∈ {created, simulated}`, `drafted_at` |
+| brouillons préparés | inbox drafts + regenerations (`brain_jobs`) + follow-ups actually written to the mailbox, `draft_state = created`, `drafted_at` |
+| brouillons d’essai (mode test) | same three sources, `draft_state = simulated` (generated, never written to the mailbox), shown apart only when non-zero; never added to « brouillons préparés ». Until 21/12 they were summed into it, so a workspace in test mode (the default) read « N brouillons préparés » for drafts that were never in its Drafts folder |
 | envoyés tels quels / modifiés / non utilisés (+ en attente) | level-5 `brain_draft_outcomes.decided_at` |
 | questions répondues | `brain_questions.answered_at` |
 | faits validés | `brain_facts.reviewed_at`, approved/superseded, reviewer set, excluding answers to questions |

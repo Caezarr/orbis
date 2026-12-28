@@ -174,6 +174,12 @@ describe("follow-up detection and drafting", () => {
     expect(h.model.ownerWaiting).not.toHaveBeenCalled();
     expect(h.reserved).toEqual([]);
   });
+  it("polite request with a thank-you (no « ? ») → the classifier decides, and a follow-up is drafted when it waits", async () => {
+    const h = harness({ thread: [msg({}), ownerMsg("Merci de me confirmer la date de la visite. Bonne journée.")] });
+    expect(await h.run()).toMatchObject({ drafted: 1, notNeeded: 0 });
+    expect(h.model.ownerWaiting).toHaveBeenCalledTimes(1);
+    expect(h.reserved).toEqual(["followup_classify", "followup_draft"]);
+  });
   it("ambiguous message → cheap classifier decides (budgeted)", async () => {
     const h = harness({ thread: [msg({}), ownerMsg("Nous intervenons bien à Lille.")], waiting: { awaitingReply: false, kind: "closing" } });
     expect(await h.run()).toMatchObject({ notNeeded: 1 });
@@ -181,6 +187,15 @@ describe("follow-up detection and drafting", () => {
     const h2 = harness({ thread: [msg({}), ownerMsg("Nous intervenons bien à Lille.")] });
     expect(await h2.run()).toMatchObject({ drafted: 1 });
     expect(h2.reserved).toEqual(["followup_classify", "followup_draft"]);
+  });
+  it("the owner promised the quote (not sent yet) → the classifier decides, no follow-up chasing the customer", async () => {
+    const promise = ownerMsg("Merci pour les photos. Je vous envoie le devis de 2 400 € HT d'ici vendredi.");
+    const h = harness({ thread: [msg({}), promise], waiting: { awaitingReply: false, kind: "other" } });
+    expect(await h.run()).toMatchObject({ notNeeded: 1, drafted: 0 });
+    expect(h.model.ownerWaiting).toHaveBeenCalledTimes(1);
+    expect(h.reserved).toEqual(["followup_classify"]);
+    expect(h.model.draftFollowup).not.toHaveBeenCalled();
+    expect(h.createReplyDraft).not.toHaveBeenCalled();
   });
   it("customer replied after the owner → no follow-up", async () => {
     const h = harness({ thread: [...quoteThread, msg({ id: "m2", receivedAt: "2026-10-05T08:00:00.000Z", text: "Je réfléchis." })] });

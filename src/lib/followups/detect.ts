@@ -80,18 +80,94 @@ export function nextStatus(
 }
 
 type OwnerMessageKind = "quote" | "question" | "closing" | "ambiguous";
+/*
+ * Wording that asks the customer to act or answer, with or without a "?"
+ * ("Merci de me confirmer la date.", "Dans l'attente de votre retour, bonne
+ * journée."). French mail almost always carries a polite "merci" / "bonne
+ * journée", so such a message must never be read as a closing by code: the
+ * classifier decides. Code still never decides "waiting" on its own.
+ */
+const ASKS_CUSTOMER = new RegExp(
+  [
+    String.raw`\bmerci\s+(?:de|d['’])\s*(?:bien vouloir|avance|(?:me\s+|m['’]|nous\s+|n['’])?(?:confirmer|valider|retourner|renvoyer|envoyer|transmettre|indiquer|préciser|signer|rappeler|communiquer|faire|dire|tenir)\b)`,
+    String.raw`\b(?:pourriez|pouvez|pourrais|peux|voudriez|auriez)[- ](?:vous|tu)\b`,
+    String.raw`\b(?:dites|tenez|faites|indiquez|confirmez|envoyez|transmettez|renvoyez|retournez)[- ]moi\b`,
+    String.raw`\b(?:dans l['’]attente|en attendant votre|en attente de votre|j['’]attends|nous attendons)\b`,
+    String.raw`\b(?:please|let me know|looking forward)\b`,
+  ].join("|"),
+  "i",
+);
 const MONEY = /(?:[€$£]\s?\d|\d[\d\s.,]*\s?(?:€|\$|£|(?:eur|euros?|ht|ttc)\b))/i;
 const QUOTE_WORDS = /\b(devis|offre|proposition|estimation|chiffrage|tarifs?|bon de commande|quote|quotation|estimate|proposal)\b/i;
 const CLOSING = /\b(merci|bonne (journée|soirée|fin de journée|continuation)|à bientôt|c'est noté|c’est noté|bien reçu|parfait|entendu|avec plaisir|thanks|thank you|noted)\b/i;
+/*
+ * The owner announces something THEY still owe ("je vous envoie le devis
+ * vendredi", "je reviens vers vous", "I'll send the quote"): the ball is in
+ * the company's court, not the customer's. Such a message mentions a quote or
+ * an amount without having sent it, so the quote/money words alone must not
+ * decide it; the classifier reads it (prompt: a promise is not a wait).
+ */
+const PRONOUN = String.raw`\b(?:(?:je|nous|on)\s+|j['’])(?:vous\s+|te\s+|t['’])?`;
+const DELIVERABLE = String.raw`\b(?:devis|offre|proposition|estimation|chiffrage|tarifs?|prix)\b`;
+const LATER = String.raw`\b(?:demain|d['’]ici|dès que|la semaine prochaine|lundi|mardi|mercredi|jeudi|vendredi|samedi|dans la journée|ce soir|cet après-midi|rapidement|au plus vite|prochainement|sous \d|dans \d)`;
+// Rest of the sentence, bounded so a hostile mail cannot make matching slow.
+const SENTENCE = String.raw`[^.!?\n]{0,200}`;
+const ATTACHED = String.raw`\b(?:ci-joint|en pièce jointe|en pj\b)`;
+const OWES_QUOTE = new RegExp(
+  [
+    // Future (or "aller" + infinitive) send/prepare with the owner as subject.
+    String.raw`${PRONOUN}(?:(?:vais|allons|va)\s+(?:vous\s+|te\s+)?(?:envoyer|transmettre|faire|préparer|établir|chiffrer)|enverrai|enverrons|enverra|transmettrai|transmettrons|transmettra|ferai|ferons|fera|préparerai|préparerons|préparera|établirai|établirons|chiffrerai|chiffrerons|adresserai|adresserons|adressera)\b(?=${SENTENCE}${DELIVERABLE})`,
+    // Present tense used for the future: only with a time marker in the same
+    // sentence ("je vous envoie le devis demain"); "je vous envoie ci-joint
+    // le devis" is a sent quote, even "valable jusqu'à vendredi".
+    String.raw`${PRONOUN}(?:envoie|envoyons|transmets|transmet|transmettons|adresse|adressons|fais|fait|faisons|prépare|préparons|établis|établit|établissons|chiffre|chiffrons)\b(?!${SENTENCE}${ATTACHED})(?=${SENTENCE}${DELIVERABLE})(?=${SENTENCE}${LATER})`,
+    // The quote as subject, or received later by the customer: "vous recevrez
+    // le devis vendredi", "le devis vous sera envoyé", "le devis arrive demain".
+    String.raw`\bvous\s+(?:recevrez|aurez)\b(?=${SENTENCE}${DELIVERABLE})`,
+    String.raw`${DELIVERABLE}${SENTENCE}\b(?:sera|seront|va être|vont être)\s+(?:envoyé|transmis|adressé|préparé|établi|finalisé|chiffré|prêt)`,
+    String.raw`${DELIVERABLE}${SENTENCE}\ben cours\b`,
+    String.raw`${DELIVERABLE}\s+(?:vous\s+)?(?:arrive|arrivera|suit|suivra|part|partira)\b(?=${SENTENCE}${LATER})`,
+    String.raw`\b(?:I|we)(?:['’]ll|\s+will|\s+am going to|\s+are going to)\s+(?:send|prepare)\b`,
+  ].join("|"),
+  "i",
+);
+/** The owner will call or get back to the customer, maybe about a quote already sent. */
+const OWNER_CALLS_BACK = new RegExp(
+  [
+    String.raw`${PRONOUN}(?:reviens|revenons|revient|reviendrai|reviendrons|recontacte|recontactons|recontacterai|recontacterons|rappelle(?!\s+qu)|rappelons(?!\s+qu)|rappellerai|rappellerons|tiens au courant|tenons au courant|tiendrai au courant|tiendrons au courant)\b`,
+    String.raw`\b(?:I|we)(?:['’]ll|\s+will|\s+am going to|\s+are going to)\s+(?:get back|follow up|call)\b`,
+  ].join("|"),
+  "i",
+);
+/** "je reviens vers vous avec un chiffrage": the call back is about a quote still to come. */
+const WITH_QUOTE = new RegExp(String.raw`^${SENTENCE}\bavec\b${SENTENCE}${DELIVERABLE}`, "i");
+const callsBackWithQuote = (own: string) =>
+  [...own.matchAll(new RegExp(OWNER_CALLS_BACK, "gi"))].some((m) => {
+    const after = m.index + m[0].length;
+    return WITH_QUOTE.test(own.slice(after, after + 200));
+  });
+/** The quote is in this message: "voici le devis", "ci-joint notre offre". */
+const GIVES_QUOTE = new RegExp(
+  String.raw`(?:\bvoici|\bveuillez trouver|${ATTACHED})${SENTENCE}${DELIVERABLE}|${DELIVERABLE}${SENTENCE}${ATTACHED}`,
+  "i",
+);
 /**
  * Does the owner's last message wait for a customer answer? Decided by code
- * when clear; "ambiguous" goes to the cheap classifier.
+ * when clear; "ambiguous" goes to the cheap classifier. A message where the
+ * owner promises something still to come is never decided by code: a promised
+ * quote is not a sent quote, and a follow-up chasing the customer would be
+ * wrong (they are the one waiting). Only calling back about a quote given in
+ * the same message ("Voici le devis. Je reviens vers vous vendredi.") is still
+ * a sent quote.
  */
 export function classifyOwnerMessage(text: string): OwnerMessageKind {
   const own = stripQuoted(text);
   if (!own.trim()) return "ambiguous";
+  if (OWES_QUOTE.test(own) || callsBackWithQuote(own)) return "ambiguous";
+  if (OWNER_CALLS_BACK.test(own)) return GIVES_QUOTE.test(own) ? "quote" : "ambiguous";
   if (MONEY.test(own) || QUOTE_WORDS.test(own)) return "quote";
   if (/\?/.test(own)) return "question";
+  if (ASKS_CUSTOMER.test(own)) return "ambiguous";
   if (own.length <= 220 && CLOSING.test(own)) return "closing";
   return "ambiguous";
 }
